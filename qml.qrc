@@ -7,20 +7,5 @@
         <file>qml/components/LabeledInput.qml</file>
         <file>qml/pages/MonitorDetailPage.qml</file>
         <file>qml/pages/OverviewPage.qml</file>
-        <file>stitch_demo/qt_quick3/assets/header.png</file>
-        <file>stitch_demo/qt_quick3/assets/footer.png</file>
-        <file>stitch_demo/qt_quick3/assets/flex_1_bg_black_squircle_relative_overflow_hidde.png</file>
-        <file>stitch_demo/qt_quick3/assets/flex_1_bg_white_border_border_outline_variant_10.png</file>
-        <file>stitch_demo/qt_quick3/assets/flex_1_bg_white_border_border_outline_variant_11.png</file>
-        <file>stitch_demo/qt_quick3/assets/bg_white_border_border_outline_variant_10_squirc.png</file>
-        <file>stitch_demo/qt_quick3/assets/bg_white_border_border_outline_variant_10_squirc_1.png</file>
-        <file>stitch_demo/qt_quick3/assets/monitor_card_squircle_bg_white_p_2_flex_flex_col.png</file>
-        <file>stitch_demo/qt_quick3/assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_1.png</file>
-        <file>stitch_demo/qt_quick3/assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_2.png</file>
-        <file>stitch_demo/qt_quick3/assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_3.png</file>
-        <file>stitch_demo/qt_quick3/assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_4.png</file>
-        <file>stitch_demo/qt_quick3/assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_5.png</file>
-        <file>stitch_demo/qt_quick3/assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_6.png</file>
-        <file>stitch_demo/qt_quick3/assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_7.png</file>
     </qresource>
 </RCC>

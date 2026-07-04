@@ -3,7 +3,33 @@
 #include "CameraController.h"
 
 #include <QPainter>
+#include <QPainterPath>
 #include <QRegularExpression>
+
+namespace {
+
+QImage roundedFrame(const QImage &source)
+{
+    if (source.isNull()) {
+        return source;
+    }
+
+    QImage rounded(source.size(), QImage::Format_ARGB32_Premultiplied);
+    rounded.fill(Qt::transparent);
+
+    QPainter painter(&rounded);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    const qreal radius = qBound<qreal>(14.0, qMin(source.width(), source.height()) * 0.055, 26.0);
+    QPainterPath clipPath;
+    clipPath.addRoundedRect(QRectF(rounded.rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+
+    painter.setClipPath(clipPath);
+    painter.drawImage(0, 0, source.convertToFormat(QImage::Format_ARGB32_Premultiplied));
+    return rounded;
+}
+
+} // namespace
 
 CameraImageProvider::CameraImageProvider(CameraController *controller)
     : QQuickImageProvider(QQuickImageProvider::Image)
@@ -38,7 +64,7 @@ QImage CameraImageProvider::requestImage(const QString &id, QSize *size, const Q
         if (size) {
             *size = image.size();
         }
-        return image;
+        return roundedFrame(image);
     }
 
     if (requestedSize.isValid() && requestedSize != image.size()) {
@@ -51,5 +77,5 @@ QImage CameraImageProvider::requestImage(const QString &id, QSize *size, const Q
     if (size) {
         *size = image.size();
     }
-    return image;
+    return roundedFrame(image);
 }

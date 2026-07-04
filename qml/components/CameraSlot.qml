@@ -13,121 +13,128 @@ Rectangle {
     property bool selected: false
     property var controller
 
+    readonly property real innerMargin: Math.max(8, Math.min(12, width * 0.026))
+    readonly property real footerHeight: Math.max(40, Math.min(52, height * 0.15))
+    readonly property real videoRadius: Math.max(14, Math.min(20, width * 0.043))
+
     signal addRequested(int slotIndex)
     signal releaseRequested(int slotIndex)
     signal openRequested(int slotIndex)
 
-    width: 442
-    height: 345
-    color: "transparent"
+    color: "#FFFFFF"
+    radius: 20
+    border.width: selected ? 2 : 1
+    border.color: selected ? "#B56A1F" : "#28D9C3AD"
+    clip: true
 
     Rectangle {
         anchors.fill: parent
-        radius: 20
+        anchors.margins: selected ? 2 : 0
+        radius: root.radius
         color: "#FFFFFF"
-        border.width: 1
-        border.color: "#26D9C3AD"
-    }
-
-    Image {
-        anchors.fill: parent
-        source: root.slotIndex === 1
-                ? "qrc:/stitch_demo/qt_quick3/assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_1.png"
-                : (root.slotIndex === 3
-                   ? "qrc:/stitch_demo/qt_quick3/assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_3.png"
-                   : "qrc:/stitch_demo/qt_quick3/assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_2.png")
-        fillMode: Image.Stretch
-        visible: !connected && !selected
-    }
-
-    Rectangle {
-        anchors.fill: parent
-        radius: 20
-        color: "#00FFFFFF"
-        border.width: selected ? 3 : 0
-        border.color: "#B56A1F"
-        visible: selected
     }
 
     Rectangle {
         id: videoFrame
-        x: 10
-        y: 10
-        width: 422
-        height: 273
-        radius: 18
+        x: root.innerMargin
+        y: root.innerMargin
+        width: parent.width - root.innerMargin * 2
+        height: Math.max(128, parent.height - root.innerMargin * 2 - root.footerHeight)
+        radius: root.videoRadius
         color: connected ? "#101216" : "#F0F0F1"
+        border.width: connected ? 0 : 1
+        border.color: "#EFEAE6"
         clip: true
 
         Image {
+            id: liveFrame
             anchors.fill: parent
             source: connected && root.controller ? root.controller.frameSource(root.slotIndex, root.revision) : ""
+            sourceSize.width: Math.max(1, width)
+            sourceSize.height: Math.max(1, height)
             cache: false
-            asynchronous: true
-            fillMode: Image.PreserveAspectCrop
+            asynchronous: false
+            fillMode: Image.Stretch
             visible: connected
+            opacity: status === Image.Ready ? 1 : 0.96
         }
 
         Rectangle {
+            anchors.fill: parent
+            radius: parent.radius
+            color: "#00000000"
+            border.width: connected ? 0 : 1
+            border.color: "#ECE7E2"
+        }
+
+        Row {
             anchors.left: parent.left
             anchors.top: parent.top
-            anchors.leftMargin: 14
+            anchors.leftMargin: 12
             anchors.topMargin: 12
-            width: camLabel.implicitWidth + 18
-            height: 24
-            radius: 7
-            color: connected ? "#CC15171B" : "#E5E6E8"
+            spacing: 6
 
-            Text {
-                id: camLabel
-                anchors.centerIn: parent
-                text: "CAM_" + root.slotNo
-                color: connected ? "#FFFFFF" : "#8F939B"
-                font.pixelSize: 12
-                font.weight: Font.DemiBold
+            Rectangle {
+                width: camLabel.implicitWidth + 18
+                height: 24
+                radius: 8
+                color: connected ? "#CC15171B" : "#E5E6E8"
+
+                Text {
+                    id: camLabel
+                    anchors.centerIn: parent
+                    text: "CAM_" + root.slotNo
+                    color: connected ? "#FFFFFF" : "#8F939B"
+                    font.pixelSize: 12
+                    font.weight: Font.Bold
+                }
             }
-        }
 
-        Rectangle {
-            anchors.left: parent.left
-            anchors.top: parent.top
-            anchors.leftMargin: 88
-            anchors.topMargin: 12
-            width: statusLabel.implicitWidth + 16
-            height: 24
-            radius: 7
-            color: status === "online" ? "#B56A1F" : (status === "error" ? "#C74432" : "#E8DCD0")
-            visible: connected || status === "connecting" || status === "error"
+            Rectangle {
+                width: statusLabel.implicitWidth + 16
+                height: 24
+                radius: 8
+                color: root.status === "online" ? "#B56A1F" : (root.status === "error" ? "#C74432" : "#E8DCD0")
+                visible: root.connected || root.status === "connecting" || root.status === "error"
 
-            Text {
-                id: statusLabel
-                anchors.centerIn: parent
-                text: status === "online" ? "实时" : (status === "error" ? "离线" : "连接")
-                color: "#FFFFFF"
-                font.pixelSize: 12
-                font.weight: Font.DemiBold
+                Text {
+                    id: statusLabel
+                    anchors.centerIn: parent
+                    text: root.status === "online" ? "实时" : (root.status === "error" ? "离线" : "连接")
+                    color: root.status === "connecting" ? "#954A00" : "#FFFFFF"
+                    font.pixelSize: 12
+                    font.weight: Font.Bold
+                }
             }
         }
 
         Column {
             anchors.centerIn: parent
-            spacing: 12
-            visible: !connected
+            spacing: 8
+            visible: !root.connected
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: status === "error" ? "连接失败" : (status === "connecting" ? "正在接入..." : "等待相机接入...")
-                color: status === "error" ? "#C74432" : "#B7B0AA"
-                font.pixelSize: 17
+                text: "▱"
+                color: "#E5DCD4"
+                font.pixelSize: Math.max(34, Math.min(48, root.width * 0.1))
+                font.weight: Font.Light
+            }
+
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: root.status === "error" ? "连接失败" : (root.status === "connecting" ? "正在接入..." : "等待相机接入...")
+                color: root.status === "error" ? "#C74432" : "#B7B0AA"
+                font.pixelSize: Math.max(13, Math.min(17, root.width * 0.04))
                 font.weight: Font.Medium
             }
 
             Text {
-                width: 250
+                width: Math.min(parent.parent.width - 48, 260)
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: detail
+                text: root.detail
                 color: "#C2BDB8"
-                font.pixelSize: 12
+                font.pixelSize: 11
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
             }
@@ -136,47 +143,40 @@ Rectangle {
         MouseArea {
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton
-            cursorShape: connected ? Qt.PointingHandCursor : Qt.ArrowCursor
+            cursorShape: root.connected ? Qt.PointingHandCursor : Qt.ArrowCursor
             onDoubleClicked: {
-                if (connected) {
+                if (root.connected) {
                     root.openRequested(root.slotIndex)
                 }
             }
         }
     }
 
-    Rectangle {
-        x: 20
-        y: 292
-        width: 348
-        height: 38
-        color: "#FFFFFF"
-    }
-
     Text {
-        x: 24
-        y: 302
-        width: 340
-        height: 20
+        x: root.innerMargin + 12
+        y: videoFrame.y + videoFrame.height + Math.max(10, root.footerHeight * 0.2)
+        width: actionButton.x - x - 12
+        height: 22
         text: root.title
-        color: connected ? "#1F2024" : "#B8B2AE"
-        font.pixelSize: 15
-        font.weight: Font.DemiBold
+        color: root.connected ? "#1F2024" : "#B8B2AE"
+        font.pixelSize: Math.max(12, Math.min(15, root.width * 0.034))
+        font.weight: Font.Bold
         elide: Text.ElideRight
+        verticalAlignment: Text.AlignVCenter
     }
 
     Rectangle {
         id: actionButton
-        x: 390
-        y: 292
         width: 32
         height: 32
+        x: parent.width - root.innerMargin - width - 8
+        y: videoFrame.y + videoFrame.height + Math.max(6, (root.footerHeight - height) / 2)
         radius: 16
         color: actionMouse.containsMouse ? "#F3DDC7" : "#FBF0E5"
 
         Text {
             anchors.centerIn: parent
-            text: connected ? "-" : "+"
+            text: root.connected ? "-" : "+"
             color: "#B56A1F"
             font.pixelSize: 19
             font.weight: Font.Medium
@@ -188,7 +188,7 @@ Rectangle {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: {
-                if (connected) {
+                if (root.connected) {
                     root.releaseRequested(root.slotIndex)
                 } else {
                     root.addRequested(root.slotIndex)

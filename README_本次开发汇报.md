@@ -378,3 +378,178 @@ ip: 192.168.1.10
 - 右侧三块信息面板不重叠；
 - 点击“返回概览”回到首页；
 - 点击“释放通道”释放当前摄像头并返回首页。
+
+---
+
+# 2026-07-04 布局、圆角与摄像头显示问题修复记录
+
+## 1. 本次处理的问题
+
+本次主要针对以下问题继续优化：
+
+- 首页在缩到最小尺寸或 Windows 高 DPI 缩放环境下，底部出现大面积空白，4 列 slot 和 footer 位置不稳定。
+- slot 中摄像头画面有时显示直角、有时显示圆角。
+- 摄像头画面刷新时存在明显闪烁风险。
+- 详情页仍然沿用固定宽度思路，在高 DPI 或最小窗口下存在右侧面板越界风险。
+- `qml.qrc` 中仍引用已经不存在的 `stitch_demo/qt_quick3/assets` PNG，导致重新构建时 `rcc` 报错。
+
+## 2. 原因分析
+
+### 2.1 布局错乱和底部空白
+
+之前页面曾使用固定 1920x1080 设计稿比例进行缩放，后续又改成按窗口高度反推卡片宽度。这个方案在 Windows 高 DPI 下不稳定，因为 Qt Quick 使用逻辑像素布局，而截图和用户实际拖拽窗口时看到的是物理像素。
+
+最终解决方式：
+
+- 首页不再使用固定 1920 画布。
+- 使用 `Screen.devicePixelRatio` 计算 `layoutWidth = width / devicePixelRatio`。
+- 4 个 slot 按可见宽度等分，而不是由高度反推宽度。
+- footer 不再死贴窗口底部，而是紧跟第二行 slot 下方。
+- footer 内部按钮按面板内部宽度定位，避免右侧按钮被裁掉。
+
+### 2.2 圆角不稳定
+
+之前只依赖 QML `Rectangle { radius; clip: true }` 来裁剪 `Image`，在 Qt Quick 动态刷新 `image://camera/...` 图像时，圆角裁剪容易出现短暂直角边。
+
+最终解决方式：
+
+- 在 `CameraImageProvider.cpp` 中直接把每一帧转换成带透明圆角的 `QImage`。
+- QML 侧仍保留圆角容器，但圆角不再只依赖 QML 裁剪。
+- fallback 占位图也走同一套圆角输出。
+
+### 2.3 闪烁风险
+
+之前 `Image` 使用 `asynchronous: true` 并频繁变更 `source` revision。网络帧刷新快时，异步加载可能造成短暂透明或重绘不一致。
+
+最终解决方式：
+
+- slot 和详情页中的实时图像改为 `asynchronous: false`。
+- 使用 `sourceSize` 按当前控件尺寸请求图像。
+- 后端 provider 先裁剪 resize，再输出给 QML，减少 QML 侧二次裁剪。
+
+### 2.4 摄像头是否仍能打开
+
+已经执行 `--probe-camera` 验证。日志显示：
+
+```text
+FfmpegRtspWorker decoder backend = "d3d11va"
+source = QSize(2304, 1296)
+target = QSize(640, 360)
+decoded frame 1
+decoded frame 50
+decoded frame 100
+```
+
+说明当前 Windows 端仍然使用 D3D11VA 硬解，摄像头能够打开并输出 resize 后的 640x360 图像。
+
+## 3. 修改文件
+
+- `qml/pages/OverviewPage.qml`
+  - 改成 DPI-aware 的响应式布局。
+  - 4x2 slot 使用可见宽度计算。
+  - footer 跟随 slot 下方显示，解决底部大空白。
+  - 右上角按钮和 footer 命令区改成纯 QML 控件定位。
+
+- `qml/components/CameraSlot.qml`
+  - 去掉对 Figma PNG 卡片背景的依赖。
+  - 使用纯 QML 卡片、标题、状态、加号/减号按钮。
+  - 实时图像使用同步 image provider 加载，并按 slot 尺寸请求图像。
+
+- `qml/pages/MonitorDetailPage.qml`
+  - 同步引入 DPI-aware 布局。
+  - 详情页左侧大画面和右侧信息面板按可见宽度计算，降低最小窗口下越界风险。
+
+- `src/camera/CameraImageProvider.cpp`
+  - 新增 `roundedFrame()`，在 C++ provider 层输出透明圆角图像。
+  - fallback 图和摄像头实时帧都统一经过圆角处理。
+
+- `qml.qrc`
+  - 移除已经不存在且当前不再使用的 `stitch_demo/qt_quick3/assets/*.png` 资源引用。
+  - 解决 `rcc` 编译时报 `No rule to make target ...png` 的问题。
+
+## 4. 执行过的命令
+
+只读查阅：
+
+```text
+Get-Content qml/pages/OverviewPage.qml
+Get-Content qml/components/CameraSlot.qml
+Get-Content qml/pages/MonitorDetailPage.qml
+Get-Content src/camera/CameraImageProvider.cpp
+Get-Content qml.qrc
+git status --short
+git diff
+```
+
+实际操作：
+
+```text
+D:\mySoftware\Qt\6.10.2\mingw_64\bin\qmake.exe E:\study\TL3576NanoQmlMonitor\TL3576NanoQmlMonitor.pro
+D:\mySoftware\Qt\Tools\mingw1310_64\bin\mingw32-make.exe -f Makefile.Debug -j4
+E:\study\TL3576NanoQmlMonitor\build\Desktop_Qt_6_10_2_MinGW_64_bit-Debug\debug\TL3576NanoQmlMonitor.exe --probe-camera
+```
+
+辅助截图验证：
+
+```text
+Start-Process TL3576NanoQmlMonitor.exe
+Win32 SetWindowPos / CopyFromScreen
+```
+
+## 5. 编译、运行与测试情况
+
+- Debug 编译：通过。
+- `--probe-camera`：通过。
+- 摄像头硬解：通过，日志显示 `decoder backend = "d3d11va"`。
+- 摄像头 resize：通过，日志显示 `target = QSize(640, 360)`。
+- QML 运行日志：最后一次 probe 未再出现 `Cannot read property 'width' of null`。
+- 首页截图验证：通过，8 个 slot 按 4x2 展示，footer 已显示，右侧按钮不再裁剪。
+- 详情页自动截图：脚本双击未稳定触发跳转，因此详情页视觉只完成代码层调整，建议你在 Qt Creator 中手动双击已连接 slot 再验收一次。
+
+## 6. 当前经验总结
+
+- Qt Quick 在 Windows 高 DPI 环境下，不能只按 `Window.width` 做桌面像素级布局；如果目标是和截图中的物理像素一致，需要考虑 `Screen.devicePixelRatio`。
+- 动态摄像头画面不要只依赖 QML `clip + radius` 做圆角，实时刷新时更稳的方式是在 image provider 或自定义渲染节点里直接输出圆角图像。
+- `image://provider?id=revision` 这种方案能快速接入 QML，但高帧率下不是最终性能最优方案。后续如果要同时接 8 路摄像头，建议升级为 `QQuickItem + QSGTexture` 或者平台视频 sink，避免每帧走 QImage/provider/reload。
+- Figma 导出的 PNG 可以作为视觉参考，但不要长期把整块 header/footer/card 当作图片贴在工程里，否则按钮 hover、pressed、布局自适应都会很难维护。
+- `qml.qrc` 中引用的资源必须和真实文件同步，否则即使 QML 不再直接使用这些图片，`rcc` 仍会在编译期失败。
+
+## 7. 建议验收方式
+
+1. 用 Qt Creator 打开：
+
+```text
+E:\study\TL3576NanoQmlMonitor\TL3576NanoQmlMonitor.pro
+```
+
+2. 选择：
+
+```text
+Desktop Qt 6.10.2 MinGW 64-bit
+Debug
+```
+
+3. 重新构建并运行。
+
+4. 首页验收：
+
+- 窗口保持 1440x900 或拖到最小尺寸；
+- 8 个 slot 应保持 4x2 排列；
+- footer 应在第二行 slot 下方，不应出现大片空白；
+- footer 右侧输入框、发送、导出、清空按钮都应完整显示；
+- 点击空 slot 的加号应弹出摄像头配置框。
+
+5. 摄像头验收：
+
+- 使用 `192.168.1.10:554`、用户名 `admin`、空密码、主码流、TCP；
+- slot 应显示实时画面；
+- 画面四角应保持圆角，不应在刷新时变成直角；
+- `runtime.log` 中应看到 `decoder backend = "d3d11va"`。
+
+6. 详情页验收：
+
+- 双击已经显示画面的 slot；
+- 应进入详情页；
+- 左侧显示大画面；
+- 右侧状态、流程、连接信息面板不应越界；
+- 点击返回可以回到首页。
