@@ -1,7 +1,7 @@
 #ifndef CAMERACONTROLLER_H
 #define CAMERACONTROLLER_H
 
-#include "FfmpegRtspWorker.h"
+#include "CameraStreamWorker.h"
 
 #include <QImage>
 #include <QMutex>
@@ -42,7 +42,7 @@ private slots:
 private:
     struct SlotState {
         QThread *thread = nullptr;
-        FfmpegRtspWorker *worker = nullptr;
+        CameraStreamWorker *worker = nullptr;
         QImage frame;
         mutable QMutex mutex;
         int revision = 0;
@@ -52,7 +52,7 @@ private:
         QString status = QStringLiteral("empty");
     };
 
-    FfmpegRtspWorker::Config configFromVariant(const QVariant &config) const;
+    CameraStreamWorker::Config configFromVariant(const QVariant &config) const;
     bool isValidSlot(int slotIndex) const;
     void stopSlot(int slotIndex, bool emitClosed);
 

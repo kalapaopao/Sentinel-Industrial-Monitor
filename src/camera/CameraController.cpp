@@ -46,7 +46,7 @@ bool CameraController::openSlot(int slotIndex, const QVariant &config)
 
     stopSlot(slotIndex, false);
 
-    FfmpegRtspWorker::Config workerConfig = configFromVariant(config);
+    CameraStreamWorker::Config workerConfig = configFromVariant(config);
     qInfo() << "CameraController::openSlot parsed config"
             << "ip =" << workerConfig.ip
             << "port =" << workerConfig.rtspPort
@@ -54,7 +54,7 @@ bool CameraController::openSlot(int slotIndex, const QVariant &config)
             << "mainStream =" << workerConfig.mainStream
             << "tcp =" << workerConfig.tcpTransport
             << "target =" << QSize(workerConfig.targetWidth, workerConfig.targetHeight);
-    FfmpegRtspWorker *worker = new FfmpegRtspWorker(slotIndex, workerConfig);
+    CameraStreamWorker *worker = new CameraStreamWorker(slotIndex, workerConfig);
     QThread *thread = new QThread(this);
 
     SlotState &slot = m_slots[slotIndex];
@@ -180,7 +180,7 @@ void CameraController::handleWorkerFinished(int slotIndex)
     }
 }
 
-FfmpegRtspWorker::Config CameraController::configFromVariant(const QVariant &config) const
+CameraStreamWorker::Config CameraController::configFromVariant(const QVariant &config) const
 {
     QVariantMap merged = defaultConfig();
     QVariantMap incoming = config.toMap();
@@ -192,7 +192,7 @@ FfmpegRtspWorker::Config CameraController::configFromVariant(const QVariant &con
         merged.insert(it.key(), it.value());
     }
 
-    FfmpegRtspWorker::Config result;
+    CameraStreamWorker::Config result;
     result.cameraName = merged.value(QStringLiteral("cameraName")).toString();
     result.ip = merged.value(QStringLiteral("ip")).toString().trimmed();
     result.username = merged.value(QStringLiteral("username")).toString();
@@ -200,7 +200,7 @@ FfmpegRtspWorker::Config CameraController::configFromVariant(const QVariant &con
     result.rtspPort = merged.value(QStringLiteral("rtspPort")).toInt();
     result.channel = merged.value(QStringLiteral("channel")).toInt();
     result.mainStream = merged.value(QStringLiteral("mainStream")).toBool();
-    result.tcpTransport = true;
+    result.tcpTransport = merged.value(QStringLiteral("tcpTransport"), true).toBool();
     result.customUrl = merged.value(QStringLiteral("customUrl")).toString().trimmed();
     result.targetWidth = qMax(160, merged.value(QStringLiteral("targetWidth")).toInt());
     result.targetHeight = qMax(90, merged.value(QStringLiteral("targetHeight")).toInt());
