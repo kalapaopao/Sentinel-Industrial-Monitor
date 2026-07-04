@@ -1,0 +1,250 @@
+#include "CameraController.h"
+
+#include <QDebug>
+#include <QMutexLocker>
+#include <QUrl>
+#include <QUrlQuery>
+
+CameraController::CameraController(QObject *parent)
+    : QObject(parent)
+{
+}
+
+CameraController::~CameraController()
+{
+    for (int i = 0; i < static_cast<int>(m_slots.size()); ++i) {
+        stopSlot(i, false);
+    }
+}
+
+QVariantMap CameraController::defaultConfig() const
+{
+    QVariantMap config;
+    config.insert(QStringLiteral("cameraName"), QStringLiteral("CAM 01"));
+    config.insert(QStringLiteral("ip"), QStringLiteral("192.168.1.10"));
+    config.insert(QStringLiteral("username"), QStringLiteral("admin"));
+    config.insert(QStringLiteral("password"), QString());
+    config.insert(QStringLiteral("rtspPort"), 554);
+    config.insert(QStringLiteral("channel"), 1);
+    config.insert(QStringLiteral("mainStream"), true);
+    config.insert(QStringLiteral("tcpTransport"), true);
+    config.insert(QStringLiteral("customUrl"), QString());
+    config.insert(QStringLiteral("targetWidth"), 640);
+    config.insert(QStringLiteral("targetHeight"), 360);
+    return config;
+}
+
+bool CameraController::openSlot(int slotIndex, const QVariant &config)
+{
+    qInfo() << "CameraController::openSlot called, slot =" << slotIndex
+            << "config type =" << config.typeName();
+    if (!isValidSlot(slotIndex)) {
+        emit logMessage(QStringLiteral("CAMERA"), QStringLiteral("Invalid camera slot index."));
+        qWarning() << "CameraController::openSlot invalid slot index" << slotIndex;
+        return false;
+    }
+
+    stopSlot(slotIndex, false);
+
+    FfmpegRtspWorker::Config workerConfig = configFromVariant(config);
+    qInfo() << "CameraController::openSlot parsed config"
+            << "ip =" << workerConfig.ip
+            << "port =" << workerConfig.rtspPort
+            << "user =" << workerConfig.username
+            << "mainStream =" << workerConfig.mainStream
+            << "tcp =" << workerConfig.tcpTransport
+            << "target =" << QSize(workerConfig.targetWidth, workerConfig.targetHeight);
+    FfmpegRtspWorker *worker = new FfmpegRtspWorker(slotIndex, workerConfig);
+    QThread *thread = new QThread(this);
+
+    SlotState &slot = m_slots[slotIndex];
+    slot.thread = thread;
+    slot.worker = worker;
+    slot.closing = false;
+    slot.cameraName = workerConfig.cameraName.isEmpty()
+        ? QStringLiteral("CAM %1").arg(slotIndex + 1, 2, 10, QLatin1Char('0'))
+        : workerConfig.cameraName;
+    slot.url = workerConfig.customUrl;
+    if (slot.url.isEmpty()) {
+        const int streamId = workerConfig.mainStream ? 0 : 1;
+        slot.url = QStringLiteral("rtsp://%1:%2/user=%3&password=%4&channel=%5&stream=%6.sdp?")
+            .arg(workerConfig.ip)
+            .arg(workerConfig.rtspPort)
+            .arg(workerConfig.username)
+            .arg(workerConfig.password)
+            .arg(workerConfig.channel)
+            .arg(streamId);
+    }
+    slot.status = QStringLiteral("connecting");
+    {
+        QMutexLocker locker(&slot.mutex);
+        slot.frame = QImage();
+        ++slot.revision;
+    }
+
+    worker->moveToThread(thread);
+
+    connect(thread, &QThread::started, worker, &FfmpegRtspWorker::process);
+    connect(worker, &FfmpegRtspWorker::frameReady, this, &CameraController::handleFrameReady);
+    connect(worker, &FfmpegRtspWorker::statusChanged, this, &CameraController::slotStatusChanged);
+    connect(worker, &FfmpegRtspWorker::logMessage, this, &CameraController::logMessage);
+    connect(worker, &FfmpegRtspWorker::finished, this, &CameraController::handleWorkerFinished);
+    connect(worker, &FfmpegRtspWorker::finished, thread, &QThread::quit);
+    connect(thread, &QThread::finished, worker, &QObject::deleteLater);
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+
+    emit slotOpened(slotIndex, slot.cameraName, slot.url);
+    emit slotStatusChanged(slotIndex, QStringLiteral("connecting"), QStringLiteral("Opening RTSP stream..."));
+
+    thread->start();
+    qInfo() << "CameraController::openSlot worker thread started for slot" << slotIndex;
+    return true;
+}
+
+void CameraController::closeSlot(int slotIndex)
+{
+    stopSlot(slotIndex, true);
+}
+
+QString CameraController::frameSource(int slotIndex, int revision) const
+{
+    return QStringLiteral("image://camera/slot%1?rev=%2").arg(slotIndex).arg(revision);
+}
+
+bool CameraController::hasFrame(int slotIndex) const
+{
+    if (!isValidSlot(slotIndex)) {
+        return false;
+    }
+
+    const SlotState &slot = m_slots[slotIndex];
+    QMutexLocker locker(&slot.mutex);
+    return !slot.frame.isNull();
+}
+
+QImage CameraController::frameForSlot(int slotIndex, QSize *size) const
+{
+    if (!isValidSlot(slotIndex)) {
+        if (size) {
+            *size = QSize();
+        }
+        return QImage();
+    }
+
+    const SlotState &slot = m_slots[slotIndex];
+    QMutexLocker locker(&slot.mutex);
+    if (size) {
+        *size = slot.frame.size();
+    }
+    return slot.frame;
+}
+
+void CameraController::handleFrameReady(int slotIndex, const QImage &image)
+{
+    if (!isValidSlot(slotIndex)) {
+        return;
+    }
+
+    SlotState &slot = m_slots[slotIndex];
+    int revision = 0;
+    {
+        QMutexLocker locker(&slot.mutex);
+        slot.frame = image;
+        revision = ++slot.revision;
+    }
+    slot.status = QStringLiteral("online");
+    if (revision == 1 || revision % 50 == 0) {
+        qInfo() << "CameraController::handleFrameReady slot =" << slotIndex
+                << "revision =" << revision
+                << "size =" << image.size();
+    }
+    emit frameChanged(slotIndex, revision);
+}
+
+void CameraController::handleWorkerFinished(int slotIndex)
+{
+    if (!isValidSlot(slotIndex)) {
+        return;
+    }
+
+    SlotState &slot = m_slots[slotIndex];
+    qInfo() << "CameraController::handleWorkerFinished slot =" << slotIndex
+            << "closing =" << slot.closing
+            << "status =" << slot.status;
+    slot.thread = nullptr;
+    slot.worker = nullptr;
+    if (slot.closing) {
+        slot.status = QStringLiteral("empty");
+    } else if (slot.status != QStringLiteral("online")) {
+        slot.status = QStringLiteral("error");
+    }
+}
+
+FfmpegRtspWorker::Config CameraController::configFromVariant(const QVariant &config) const
+{
+    QVariantMap merged = defaultConfig();
+    QVariantMap incoming = config.toMap();
+    if (incoming.isEmpty() && config.canConvert<QVariantMap>()) {
+        incoming = config.value<QVariantMap>();
+    }
+
+    for (auto it = incoming.constBegin(); it != incoming.constEnd(); ++it) {
+        merged.insert(it.key(), it.value());
+    }
+
+    FfmpegRtspWorker::Config result;
+    result.cameraName = merged.value(QStringLiteral("cameraName")).toString();
+    result.ip = merged.value(QStringLiteral("ip")).toString().trimmed();
+    result.username = merged.value(QStringLiteral("username")).toString();
+    result.password = merged.value(QStringLiteral("password")).toString();
+    result.rtspPort = merged.value(QStringLiteral("rtspPort")).toInt();
+    result.channel = merged.value(QStringLiteral("channel")).toInt();
+    result.mainStream = merged.value(QStringLiteral("mainStream")).toBool();
+    result.tcpTransport = true;
+    result.customUrl = merged.value(QStringLiteral("customUrl")).toString().trimmed();
+    result.targetWidth = qMax(160, merged.value(QStringLiteral("targetWidth")).toInt());
+    result.targetHeight = qMax(90, merged.value(QStringLiteral("targetHeight")).toInt());
+    return result;
+}
+
+bool CameraController::isValidSlot(int slotIndex) const
+{
+    return slotIndex >= 0 && slotIndex < static_cast<int>(m_slots.size());
+}
+
+void CameraController::stopSlot(int slotIndex, bool emitClosed)
+{
+    if (!isValidSlot(slotIndex)) {
+        return;
+    }
+
+    SlotState &slot = m_slots[slotIndex];
+    slot.closing = true;
+    if (slot.worker) {
+        slot.worker->stop();
+    }
+    if (slot.thread) {
+        slot.thread->quit();
+        if (!slot.thread->wait(7000)) {
+            emit logMessage(QStringLiteral("CAMERA"),
+                            QStringLiteral("Slot %1 worker did not stop before timeout.")
+                                .arg(slotIndex + 1));
+        }
+    }
+
+    slot.thread = nullptr;
+    slot.worker = nullptr;
+    slot.cameraName.clear();
+    slot.url.clear();
+    slot.status = QStringLiteral("empty");
+    {
+        QMutexLocker locker(&slot.mutex);
+        slot.frame = QImage();
+        ++slot.revision;
+    }
+
+    if (emitClosed) {
+        emit slotClosed(slotIndex);
+        emit frameChanged(slotIndex, slot.revision);
+    }
+}

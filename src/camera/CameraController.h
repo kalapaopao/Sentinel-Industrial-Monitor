@@ -1,0 +1,62 @@
+#ifndef CAMERACONTROLLER_H
+#define CAMERACONTROLLER_H
+
+#include "FfmpegRtspWorker.h"
+
+#include <QImage>
+#include <QMutex>
+#include <QObject>
+#include <QThread>
+#include <QVariant>
+#include <QVariantMap>
+
+#include <array>
+
+class CameraController : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit CameraController(QObject *parent = nullptr);
+    ~CameraController() override;
+
+    Q_INVOKABLE QVariantMap defaultConfig() const;
+    Q_INVOKABLE bool openSlot(int slotIndex, const QVariant &config);
+    Q_INVOKABLE void closeSlot(int slotIndex);
+    Q_INVOKABLE QString frameSource(int slotIndex, int revision) const;
+    Q_INVOKABLE bool hasFrame(int slotIndex) const;
+
+    QImage frameForSlot(int slotIndex, QSize *size = nullptr) const;
+
+signals:
+    void frameChanged(int slotIndex, int revision);
+    void slotStatusChanged(int slotIndex, const QString &status, const QString &detail);
+    void slotOpened(int slotIndex, const QString &cameraName, const QString &url);
+    void slotClosed(int slotIndex);
+    void logMessage(const QString &type, const QString &message);
+
+private slots:
+    void handleFrameReady(int slotIndex, const QImage &image);
+    void handleWorkerFinished(int slotIndex);
+
+private:
+    struct SlotState {
+        QThread *thread = nullptr;
+        FfmpegRtspWorker *worker = nullptr;
+        QImage frame;
+        mutable QMutex mutex;
+        int revision = 0;
+        bool closing = false;
+        QString cameraName;
+        QString url;
+        QString status = QStringLiteral("empty");
+    };
+
+    FfmpegRtspWorker::Config configFromVariant(const QVariant &config) const;
+    bool isValidSlot(int slotIndex) const;
+    void stopSlot(int slotIndex, bool emitClosed);
+
+    std::array<SlotState, 8> m_slots;
+};
+
+#endif // CAMERACONTROLLER_H
