@@ -1,0 +1,54 @@
+# Build directories
+build/
+debug/
+release/
+
+# Qt Creator user/session files
+.qtcreator/
+*.pro.user
+*.pro.user.*
+*.qmlproject.user
+*.qmlproject.user.*
+
+# qmake / generated build files
+.qmake.stash
+Makefile
+Makefile.*
+qrc_*.cpp
+moc_*.cpp
+ui_*.h
+*.moc
+
+# Object files and binary outputs
+*.o
+*.obj
+*.exe
+*.dll
+*.lib
+*.a
+*.pdb
+*.ilk
+*.exp
+
+# Runtime logs and temporary files
+runtime.log
+*.log
+*.tmp
+*.temp
+
+# C/C++ language server caches
+.qtc_clangd/
+.cache/
+compile_commands.json
+
+# Archives generated during export/build
+*.zip
+*.7z
+*.rar
+
+# OS/editor files
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.swp
+*.swo
