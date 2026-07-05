@@ -40,7 +40,7 @@ Rectangle {
                 x: -2
                 y: -1
 
-                source: Qt.resolvedUrl("assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_4.png")
+                source: Qt.resolvedUrl("assets/monitor_card_squircle_bg_white_p_2_flex_flex_col.png")
             }
             Image {
                 id: monitor_card_squircle_bg_white_p_2_flex_flex_col_1
@@ -49,7 +49,7 @@ Rectangle {
                 y: -2
 
                 clip: true
-                source: Qt.resolvedUrl("assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_5.png")
+                source: Qt.resolvedUrl("assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_1.png")
             }
             Rectangle {
                 id: monitor_card_squircle_bg_white_p_2_flex_flex_col_2
@@ -157,7 +157,7 @@ Rectangle {
                 x: 1396
                 y: -1
 
-                source: Qt.resolvedUrl("assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_6.png")
+                source: Qt.resolvedUrl("assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_2.png")
             }
             Image {
                 id: monitor_card_squircle_bg_white_p_2_flex_flex_col_4
@@ -165,7 +165,7 @@ Rectangle {
                 x: -2
                 y: 368.20
 
-                source: Qt.resolvedUrl("assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_7.png")
+                source: Qt.resolvedUrl("assets/monitor_card_squircle_bg_white_p_2_flex_flex_col_3.png")
             }
             Rectangle {
                 id: monitor_card_squircle_bg_white_p_2_flex_flex_col_5
@@ -488,7 +488,7 @@ Rectangle {
             Image {
                 id: absolute_inset_0_bg_cover_bg_center_opacity_70_g
 
-                source: Qt.resolvedUrl("assets/absolute_inset_0_bg_cover_bg_center_opacity_70_g_2.png")
+                source: Qt.resolvedUrl("assets/absolute_inset_0_bg_cover_bg_center_opacity_70_g.png")
             }
             Rectangle {
                 id: absolute_top_3_left_3_flex_gap_2
@@ -505,14 +505,14 @@ Rectangle {
                 Image {
                     id: px_2_py_0_5_bg_black_60_backdrop_blur_md_rounded
 
-                    source: Qt.resolvedUrl("assets/px_2_py_0_5_bg_black_60_backdrop_blur_md_rounded_4.png")
+                    source: Qt.resolvedUrl("assets/px_2_py_0_5_bg_black_60_backdrop_blur_md_rounded.png")
                 }
                 Image {
                     id: px_2_py_0_5_bg_secondary_80_backdrop_blur_md_rou
 
                     x: 60
 
-                    source: Qt.resolvedUrl("assets/px_2_py_0_5_bg_secondary_80_backdrop_blur_md_rou_2.png")
+                    source: Qt.resolvedUrl("assets/px_2_py_0_5_bg_secondary_80_backdrop_blur_md_rou.png")
                 }
             }
         }
@@ -533,7 +533,7 @@ Rectangle {
             Image {
                 id: absolute_inset_0_bg_cover_bg_center_opacity_70_g_1
 
-                source: Qt.resolvedUrl("assets/absolute_inset_0_bg_cover_bg_center_opacity_70_g_3.png")
+                source: Qt.resolvedUrl("assets/absolute_inset_0_bg_cover_bg_center_opacity_70_g_1.png")
             }
             Rectangle {
                 id: absolute_top_3_left_3_flex_gap_3
@@ -550,14 +550,14 @@ Rectangle {
                 Image {
                     id: px_2_py_0_5_bg_black_60_backdrop_blur_md_rounded_1
 
-                    source: Qt.resolvedUrl("assets/px_2_py_0_5_bg_black_60_backdrop_blur_md_rounded_5.png")
+                    source: Qt.resolvedUrl("assets/px_2_py_0_5_bg_black_60_backdrop_blur_md_rounded_1.png")
                 }
                 Image {
                     id: px_2_py_0_5_bg_secondary_80_backdrop_blur_md_rou_1
 
                     x: 60
 
-                    source: Qt.resolvedUrl("assets/px_2_py_0_5_bg_secondary_80_backdrop_blur_md_rou_3.png")
+                    source: Qt.resolvedUrl("assets/px_2_py_0_5_bg_secondary_80_backdrop_blur_md_rou_1.png")
                 }
             }
         }
@@ -652,7 +652,7 @@ Rectangle {
             Image {
                 id: absolute_inset_0_bg_cover_bg_center_opacity_60_g
 
-                source: Qt.resolvedUrl("assets/absolute_inset_0_bg_cover_bg_center_opacity_60_g_1.png")
+                source: Qt.resolvedUrl("assets/absolute_inset_0_bg_cover_bg_center_opacity_60_g.png")
             }
             Rectangle {
                 id: absolute_top_3_left_3_flex_gap_4
@@ -669,14 +669,14 @@ Rectangle {
                 Image {
                     id: px_2_py_0_5_bg_black_60_backdrop_blur_md_rounded_2
 
-                    source: Qt.resolvedUrl("assets/px_2_py_0_5_bg_black_60_backdrop_blur_md_rounded_6.png")
+                    source: Qt.resolvedUrl("assets/px_2_py_0_5_bg_black_60_backdrop_blur_md_rounded_2.png")
                 }
                 Image {
                     id: px_2_py_0_5_bg_error_80_backdrop_blur_md_rounded
 
                     x: 60
 
-                    source: Qt.resolvedUrl("assets/px_2_py_0_5_bg_error_80_backdrop_blur_md_rounded_2.png")
+                    source: Qt.resolvedUrl("assets/px_2_py_0_5_bg_error_80_backdrop_blur_md_rounded.png")
                 }
             }
         }
@@ -908,14 +908,14 @@ Rectangle {
                 Image {
                     id: px_2_py_0_5_bg_black_60_backdrop_blur_md_rounded_3
 
-                    source: Qt.resolvedUrl("assets/px_2_py_0_5_bg_black_60_backdrop_blur_md_rounded_7.png")
+                    source: Qt.resolvedUrl("assets/px_2_py_0_5_bg_black_60_backdrop_blur_md_rounded_3.png")
                 }
                 Image {
                     id: px_2_py_0_5_bg_error_80_backdrop_blur_md_rounded_1
 
                     x: 60
 
-                    source: Qt.resolvedUrl("assets/px_2_py_0_5_bg_error_80_backdrop_blur_md_rounded_3.png")
+                    source: Qt.resolvedUrl("assets/px_2_py_0_5_bg_error_80_backdrop_blur_md_rounded_1.png")
                 }
             }
         }
@@ -1148,11 +1148,11 @@ Rectangle {
         x: -32
         y: 802.41
 
-        source: Qt.resolvedUrl("assets/footer_1.png")
+        source: Qt.resolvedUrl("assets/footer.png")
     }
     Image {
         id: header
 
-        source: Qt.resolvedUrl("assets/header_2.png")
+        source: Qt.resolvedUrl("assets/header_1.png")
     }
 }

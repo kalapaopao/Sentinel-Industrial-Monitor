@@ -7,6 +7,20 @@ TEMPLATE = app
 
 DEFINES += QT_DEPRECATED_WARNINGS
 
+win32 {
+    DEFINES += TL3576NANO_TARGET_WINDOWS
+}
+
+unix:!tl3576 {
+    DEFINES += TL3576NANO_TARGET_LINUX
+    message("Target platform: generic Linux. GStreamer backend may use hardware decoders if available, then software fallback.")
+}
+
+tl3576 {
+    DEFINES += TL3576NANO_TARGET_TL3576
+    message("Target platform: TL3576/RK3576. GStreamer backend requires Rockchip MPP decoder.")
+}
+
 SOURCES += \
     main.cpp \
     src/camera/CameraController.cpp \
@@ -15,11 +29,11 @@ SOURCES += \
 HEADERS += \
     src/camera/CameraController.h \
     src/camera/CameraStreamWorker.h \
-    src/camera/CameraImageProvider.h \
-    src/camera/FfmpegRtspWorker.h
+    src/camera/CameraImageProvider.h
 
 win32 {
     DEFINES += TL3576NANO_ENABLE_FFMPEG
+    HEADERS += src/camera/FfmpegRtspWorker.h
     INCLUDEPATH += "D:/shared folders/CamStream/third_party/ffmpeg_extract/ffmpeg-master-latest-win64-gpl-shared/include"
     LIBS += -L"D:/shared folders/CamStream/third_party/ffmpeg_extract/ffmpeg-master-latest-win64-gpl-shared/lib" \
         -lavformat \
@@ -50,10 +64,17 @@ win32 {
         HEADERS += src/camera/GstreamerRtspWorker.h
         SOURCES += src/camera/GstreamerRtspWorker.cpp
     } else {
-        warning("GStreamer development packages were not found. Camera backend will be disabled.")
-        SOURCES += src/camera/FfmpegRtspWorker_stub.cpp
+        tl3576 {
+            error("GStreamer development packages are required for TL3576 builds. Check the sysroot pkg-config paths.")
+        }
+        !tl3576 {
+            warning("GStreamer development packages were not found. Camera backend will be disabled.")
+            HEADERS += src/camera/FfmpegRtspWorker.h
+            SOURCES += src/camera/FfmpegRtspWorker_stub.cpp
+        }
     }
 } else {
+    HEADERS += src/camera/FfmpegRtspWorker.h
     SOURCES += src/camera/FfmpegRtspWorker_stub.cpp
 }
 
@@ -62,5 +83,5 @@ RESOURCES += \
 
 # Build on TL3576 SDK:
 # source /home/tronlong/RK3576/rk3576_linux6.1_release/ubuntu/environment
-# /home/tronlong/RK3576/rk3576_linux6.1_release/ubuntu/sysroots/x86_64-linux/bin/qmake
+# /home/tronlong/RK3576/rk3576_linux6.1_release/ubuntu/sysroots/x86_64-linux/bin/qmake CONFIG+=tl3576
 # make

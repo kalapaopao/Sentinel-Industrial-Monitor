@@ -190,7 +190,7 @@ Rectangle {
     Image {
         id: header
 
-        source: Qt.resolvedUrl("assets/header_1.png")
+        source: Qt.resolvedUrl("assets/header.png")
 
         Rectangle {
             id: flex_items_center_gap_8

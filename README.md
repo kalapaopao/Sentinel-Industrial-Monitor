@@ -332,3 +332,49 @@ TL3576 汇总结果并上报给上位机 UI
 ## 相关文档
 
 - `README_本次开发汇报.md`：记录最近一次开发过程、遇到的问题、尝试过的方案、最终解决方式和验收记录。
+
+## 2026-07-04 跨平台摄像头链路更新
+
+本项目当前摄像头接入链路按“先拿到 RTSP URL，再统一进入平台播放后端”的方式组织：
+
+```text
+手动 RTSP 模板 / 自定义 RTSP URL / 后续 ONVIF 获取 URL
+    -> CameraController
+    -> Windows: FFmpeg + D3D11VA/DXVA2
+    -> 普通 Linux: GStreamer + 硬解优先 + 软件兜底
+    -> TL3576/RK3576: GStreamer + Rockchip MPP(mppvideodec)
+    -> CameraImageProvider
+    -> QML slot / detail 页面显示
+```
+
+### Windows
+
+Windows 仍使用 FFmpeg 后端。默认优先尝试 D3D11VA 硬解，失败后再回退到可用解码方式。该路径已经用 `192.168.1.10:554` 摄像头做过 probe 验证。
+
+### 普通 Linux
+
+普通 Linux 使用 GStreamer 后端。运行时会按可用插件选择解码器，优先尝试 `mppvideodec`、`v4l2h264dec/v4l2h265dec`、`vah264dec/vah265dec`，最后使用 `avdec_h264/avdec_h265` 软件解码兜底。
+
+### TL3576 / RK3576
+
+TL3576 构建需要显式加入：
+
+```bash
+qmake CONFIG+=tl3576
+make
+```
+
+加入 `CONFIG+=tl3576` 后，工程会定义 `TL3576NANO_TARGET_TL3576`，GStreamer 后端会严格要求 `mppvideodec`。如果 sysroot 中找不到 `gstreamer-1.0` 或 `gstreamer-app-1.0` 的开发包，qmake 会直接报错，避免误编译成不可用的空实现。
+
+### ONVIF 后续接入方式
+
+ONVIF 不直接替代播放链路，它负责发现设备、登录认证、读取能力、读取 profile、获取 RTSP URL。拿到 URL 后仍然走同一套播放链路。推荐后续增加：
+
+```text
+src/onvif/
+  OnvifDeviceDiscovery.*
+  OnvifClient.*
+  OnvifProfileResolver.*
+```
+
+这样可以保持 UI、播放、解码和设备发现相互解耦。

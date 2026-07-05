@@ -1,7 +1,0 @@
-module DesignTokens
-
-HTML_to_FigmaTheme 1.0 HTML_to_FigmaTheme.qml
-HTML_to_FigmaColors 1.0 HTML_to_FigmaColors.qml
-HTML_to_FigmaNumbers 1.0 HTML_to_FigmaNumbers.qml
-HTML_to_FigmaStrings 1.0 HTML_to_FigmaStrings.qml
-singleton HTML_to_Figma 1.0 HTML_to_Figma.qml

@@ -45,14 +45,34 @@ const char *structureString(const GstStructure *structure, const char *field)
     return value ? value : "";
 }
 
+QString targetPolicyName()
+{
+#if defined(TL3576NANO_TARGET_TL3576)
+    return QStringLiteral("TL3576/RK3576 policy: mppvideodec required");
+#elif defined(TL3576NANO_TARGET_LINUX)
+    return QStringLiteral("generic Linux policy: hardware decoder first, software fallback");
+#else
+    return QStringLiteral("GStreamer policy");
+#endif
+}
+
 GstElement *makeFirstAvailableDecoder(const char *encodingName, QString *decoderName)
 {
     const bool isH264 = g_ascii_strcasecmp(encodingName, "H264") == 0;
     const bool isH265 = g_ascii_strcasecmp(encodingName, "H265") == 0
         || g_ascii_strcasecmp(encodingName, "HEVC") == 0;
 
-    const char *softwareDecoder = isH264 ? "avdec_h264" : (isH265 ? "avdec_h265" : nullptr);
-    const char *candidates[] = { "mppvideodec", softwareDecoder, nullptr };
+#if defined(TL3576NANO_TARGET_TL3576)
+    Q_UNUSED(isH264)
+    Q_UNUSED(isH265)
+    const char *candidates[] = { "mppvideodec", nullptr };
+#else
+    const char *h264Candidates[] = { "mppvideodec", "v4l2h264dec", "vah264dec", "avdec_h264", nullptr };
+    const char *h265Candidates[] = { "mppvideodec", "v4l2h265dec", "vah265dec", "avdec_h265", nullptr };
+    const char *unsupportedCandidates[] = { nullptr };
+    const char **candidates = isH264 ? h264Candidates : (isH265 ? h265Candidates : unsupportedCandidates);
+#endif
+
     for (const char **candidate = candidates; *candidate; ++candidate) {
         GstElement *decoder = gst_element_factory_make(*candidate, *candidate);
         if (decoder) {
@@ -143,6 +163,18 @@ bool createCodecChain(PipelineContext *context, const char *encodingName)
     context->scale = gst_element_factory_make("videoscale", "videoscale");
     context->capsFilter = gst_element_factory_make("capsfilter", "capsfilter");
     context->sink = gst_element_factory_make("appsink", "appsink");
+
+    if (!context->decoder) {
+#if defined(TL3576NANO_TARGET_TL3576)
+        context->worker->deliverStatus(QStringLiteral("error"),
+                                       QStringLiteral("TL3576 GStreamer backend requires mppvideodec. Check RK3576 MPP/GStreamer plugins in sysroot."));
+#else
+        context->worker->deliverStatus(QStringLiteral("error"),
+                                       QStringLiteral("No available GStreamer decoder for RTP encoding: %1")
+                                           .arg(QString::fromLatin1(encodingName)));
+#endif
+        return false;
+    }
 
     if (!context->depay || !context->parse || !context->decoder || !context->convert
         || !context->scale || !context->capsFilter || !context->sink) {
@@ -278,6 +310,8 @@ void GstreamerRtspWorker::process()
                QStringLiteral("Slot %1 opening %2 via GStreamer/%3.")
                    .arg(m_slotIndex + 1)
                    .arg(url, m_config.tcpTransport ? QStringLiteral("TCP") : QStringLiteral("UDP")));
+    deliverLog(QStringLiteral("CAMERA"),
+               QStringLiteral("GStreamer target policy: %1.").arg(targetPolicyName()));
 
     GstElement *pipeline = gst_pipeline_new("qt-gst-rtsp-pipeline");
     GstElement *source = gst_element_factory_make("rtspsrc", "rtspsrc");

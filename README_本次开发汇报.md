@@ -553,3 +553,145 @@ Debug
 - 左侧显示大画面；
 - 右侧状态、流程、连接信息面板不应越界；
 - 点击返回可以回到首页。
+
+---
+
+# 2026-07-04 跨平台摄像头链路与 TL3576 策略更新
+
+## 1. 本次目标
+
+本次目标是把“网络摄像头接入方案”从单纯 Windows RTSP 播放，整理成 Windows、普通 Linux、TL3576/RK3576 三个平台都能继续扩展的结构，并为后续 ONVIF 自动接入留好位置。
+
+关键原则：
+
+- ONVIF 负责发现设备、认证、读取能力和获取 RTSP URL。
+- RTSP URL 获取之后，统一进入播放链路。
+- Windows 使用 FFmpeg。
+- 普通 Linux 使用 GStreamer，并允许硬解优先、软件兜底。
+- TL3576/RK3576 使用 GStreamer，并严格要求 Rockchip MPP 解码器 `mppvideodec`。
+
+## 2. 本次完成内容
+
+- 先将上一阶段跨平台摄像头后端改动提交并推送到远端，提交号为 `9b29218`。
+- 在 `.pro` 中增加平台目标宏：
+  - `TL3576NANO_TARGET_WINDOWS`
+  - `TL3576NANO_TARGET_LINUX`
+  - `TL3576NANO_TARGET_TL3576`
+- TL3576 构建方式改为显式使用 `CONFIG+=tl3576`。
+- TL3576 构建时如果找不到 GStreamer 开发包，qmake 会直接报错，避免生成不可用程序。
+- GStreamer 后端新增目标策略日志，运行时可以看出当前使用的是 TL3576 策略还是普通 Linux 策略。
+- GStreamer 解码器选择策略拆分：
+  - TL3576：只接受 `mppvideodec`。
+  - 普通 Linux：依次尝试硬解插件和 `avdec_h264/avdec_h265` 软件兜底。
+- `README.md` 补充三平台摄像头链路、TL3576 构建方式和 ONVIF 后续接入方式。
+
+## 3. 修改文件
+
+- `TL3576NanoQmlMonitor.pro`
+  - 增加 Windows、普通 Linux、TL3576 三类目标宏。
+  - TL3576 构建提示改为 `qmake CONFIG+=tl3576`。
+  - TL3576 缺少 GStreamer 开发包时直接中止 qmake。
+
+- `src/camera/GstreamerRtspWorker.cpp`
+  - 增加 GStreamer 目标策略日志。
+  - TL3576 强制使用 `mppvideodec`。
+  - 普通 Linux 增加硬解优先、软件兜底的解码器候选列表。
+  - 缺少解码器时给出更明确的错误信息。
+
+- `README.md`
+  - 追加跨平台摄像头链路说明。
+  - 追加 Windows、普通 Linux、TL3576/RK3576 的后端差异。
+  - 追加 ONVIF 后续接入建议。
+
+- `README_本次开发汇报.md`
+  - 追加本次开发记录、修改说明、测试结果和验收方式。
+
+## 4. 新增文件
+
+没有新增文件。
+
+## 5. 删除文件
+
+没有删除文件。
+
+## 6. 执行过的命令
+
+只读查阅：
+
+```powershell
+git -C E:\study\TL3576NanoQmlMonitor status --short
+git -C E:\study\TL3576NanoQmlMonitor remote -v
+Get-Content E:\study\TL3576NanoQmlMonitor\TL3576NanoQmlMonitor.pro
+Get-Content E:\study\TL3576NanoQmlMonitor\src\camera\GstreamerRtspWorker.cpp
+Get-Content E:\study\TL3576NanoQmlMonitor\README.md
+Get-Content E:\study\TL3576NanoQmlMonitor\README_本次开发汇报.md
+```
+
+实际操作：
+
+```powershell
+git -C E:\study\TL3576NanoQmlMonitor add TL3576NanoQmlMonitor.pro qml/components/CameraConfigDialog.qml src/camera/CameraController.cpp src/camera/CameraController.h src/camera/CameraStreamWorker.h src/camera/GstreamerRtspWorker.cpp src/camera/GstreamerRtspWorker.h
+git -C E:\study\TL3576NanoQmlMonitor commit -m "feat: add cross-platform camera backend"
+git -C E:\study\TL3576NanoQmlMonitor push origin master
+```
+
+本次修改后验证：
+
+```powershell
+git -C E:\study\TL3576NanoQmlMonitor diff --check
+qmake E:\study\TL3576NanoQmlMonitor\TL3576NanoQmlMonitor.pro
+mingw32-make -C E:\study\TL3576NanoQmlMonitor\build_codex_mingw_check -j4
+```
+
+## 7. 编译、运行与测试情况
+
+- Windows qmake：通过。
+- Windows MinGW Release 编译：通过。
+- 本次没有再次运行摄像头 probe，原因是本次代码没有修改 Windows FFmpeg 后端逻辑，只修改了 Linux/TL3576 GStreamer 目标策略。
+- TL3576 交叉编译：未在本机执行，需要在 TL3576 SDK/sysroot 环境中验证。
+
+## 8. 风险点与未完成内容
+
+- TL3576 的 `mppvideodec` 插件名称来自当前已验证的板端方案，但仍需要在板子上用 `gst-inspect-1.0 mppvideodec` 最终确认。
+- 普通 Linux 的硬解插件名称会随发行版和 GStreamer 插件包变化，已保留 `avdec_h264/avdec_h265` 软件兜底。
+- ONVIF 尚未实现，本次只是明确它应作为“获取 RTSP URL 的设备管理层”，不直接替代 RTSP/GStreamer/FFmpeg 播放链路。
+- 工作区中仍存在与本次无关的 `stitch_demo` 删除状态和若干 `ui_check_*.png` 未跟踪文件，本次没有处理它们。
+
+## 9. 验收方式
+
+### Windows
+
+1. 用 Qt Creator 打开：
+
+```text
+E:\study\TL3576NanoQmlMonitor\TL3576NanoQmlMonitor.pro
+```
+
+2. 选择 `Desktop Qt 6.10.2 MinGW 64-bit`。
+3. 重新构建。
+4. 正常运行首页，添加 `192.168.1.10:554` 摄像头。
+5. 预期仍然能看到摄像头画面，Windows 后端仍走 FFmpeg。
+
+### TL3576
+
+1. 进入 SDK 环境。
+2. 使用 sysroot qmake，并加入：
+
+```bash
+qmake CONFIG+=tl3576
+make
+```
+
+3. 如果 qmake 报缺少 GStreamer 开发包，需要先检查 `PKG_CONFIG_PATH` 是否指向 TL3576 sysroot。
+4. 如果运行时报缺少 `mppvideodec`，需要在板子上检查 GStreamer Rockchip MPP 插件是否安装：
+
+```bash
+gst-inspect-1.0 mppvideodec
+```
+
+5. 成功时日志中应看到：
+
+```text
+GStreamer target policy: TL3576/RK3576 policy: mppvideodec required.
+GStreamer pipeline: rtspsrc -> rtph264depay/rtph265depay -> h264parse/h265parse -> mppvideodec -> appsink.
+```

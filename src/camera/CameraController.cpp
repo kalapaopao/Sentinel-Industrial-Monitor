@@ -84,12 +84,12 @@ bool CameraController::openSlot(int slotIndex, const QVariant &config)
 
     worker->moveToThread(thread);
 
-    connect(thread, &QThread::started, worker, &FfmpegRtspWorker::process);
-    connect(worker, &FfmpegRtspWorker::frameReady, this, &CameraController::handleFrameReady);
-    connect(worker, &FfmpegRtspWorker::statusChanged, this, &CameraController::slotStatusChanged);
-    connect(worker, &FfmpegRtspWorker::logMessage, this, &CameraController::logMessage);
-    connect(worker, &FfmpegRtspWorker::finished, this, &CameraController::handleWorkerFinished);
-    connect(worker, &FfmpegRtspWorker::finished, thread, &QThread::quit);
+    connect(thread, &QThread::started, worker, &CameraStreamWorker::process);
+    connect(worker, &CameraStreamWorker::frameReady, this, &CameraController::handleFrameReady);
+    connect(worker, &CameraStreamWorker::statusChanged, this, &CameraController::slotStatusChanged);
+    connect(worker, &CameraStreamWorker::logMessage, this, &CameraController::logMessage);
+    connect(worker, &CameraStreamWorker::finished, this, &CameraController::handleWorkerFinished);
+    connect(worker, &CameraStreamWorker::finished, thread, &QThread::quit);
     connect(thread, &QThread::finished, worker, &QObject::deleteLater);
     connect(thread, &QThread::finished, thread, &QObject::deleteLater);
 
