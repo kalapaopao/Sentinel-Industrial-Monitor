@@ -1,7 +1,7 @@
 import QtQuick 2.15
 import QtQuick.Window 2.15
-import "pages"
 import "components"
+import "pages"
 
 Window {
     id: root
@@ -12,32 +12,28 @@ Window {
     minimumHeight: 760
     visible: true
     title: "Sentinel Industrial Monitor"
-    color: "#F5F5F7"
+    color: "#F9F9F9"
 
-    property string page: "overview"
-    property int selectedSlot: 0
-    property string selectedTitle: "通道 01"
-    property string selectedStatus: "empty"
-    property string selectedDetail: ""
-    property int selectedRevision: 0
-    property bool selectedConnected: false
-
-    ListModel {
-        id: slotModel
-        ListElement { slotNo: "01"; title: "通道 01 - 空置"; status: "empty"; detail: "等待相机接入..."; connected: false; revision: 0; url: "" }
-        ListElement { slotNo: "02"; title: "通道 02 - 空置"; status: "empty"; detail: "等待相机接入..."; connected: false; revision: 0; url: "" }
-        ListElement { slotNo: "03"; title: "通道 03 - 空置"; status: "empty"; detail: "等待相机接入..."; connected: false; revision: 0; url: "" }
-        ListElement { slotNo: "04"; title: "通道 04 - 空置"; status: "empty"; detail: "等待相机接入..."; connected: false; revision: 0; url: "" }
-        ListElement { slotNo: "05"; title: "通道 05 - 空置"; status: "empty"; detail: "等待相机接入..."; connected: false; revision: 0; url: "" }
-        ListElement { slotNo: "06"; title: "通道 06 - 空置"; status: "empty"; detail: "等待相机接入..."; connected: false; revision: 0; url: "" }
-        ListElement { slotNo: "07"; title: "通道 07 - 空置"; status: "empty"; detail: "等待相机接入..."; connected: false; revision: 0; url: "" }
-        ListElement { slotNo: "08"; title: "通道 08 - 空置"; status: "empty"; detail: "等待相机接入..."; connected: false; revision: 0; url: "" }
-    }
+    property int slotIndex: 0
+    property string cameraTitle: "Channel 01"
+    property string cameraStatus: "empty"
+    property string cameraDetail: "Double-click the display area to add a camera."
+    property int cameraRevision: 0
+    property bool cameraConnected: false
 
     ListModel {
         id: logModel
-        ListElement { timeText: "00:00:00"; typeText: "SYSTEM"; messageText: "UI ready. Eight camera slots are available." }
-        ListElement { timeText: "00:00:00"; typeText: "CAMERA"; messageText: "Default RTSP parameters: 192.168.1.10:554 / admin / main / TCP." }
+        ListElement { timeText: "00:00:00"; typeText: "SYSTEM"; messageText: "Monitor detail page is ready." }
+        ListElement { timeText: "00:00:00"; typeText: "CAMERA"; messageText: "Double-click the empty display area to add a camera." }
+    }
+
+    ListModel {
+        id: checkpointModel
+        ListElement { slotNo: "01"; name: "放置工件"; result: "PASS"; cost: "0.8s"; snapshotReady: false; snapshotRevision: 0 }
+        ListElement { slotNo: "02"; name: "锁紧螺丝 x4"; result: "PASS"; cost: "15.6s"; snapshotReady: false; snapshotRevision: 0 }
+        ListElement { slotNo: "03"; name: "外观完整性检查"; result: "RUNNING"; cost: "3.1s"; snapshotReady: false; snapshotRevision: 0 }
+        ListElement { slotNo: "04"; name: "标定贴附"; result: "WAIT"; cost: "-"; snapshotReady: false; snapshotRevision: 0 }
+        ListElement { slotNo: "05"; name: "结果上传"; result: "WAIT"; cost: "-"; snapshotReady: false; snapshotRevision: 0 }
     }
 
     function nowText() {
@@ -58,88 +54,79 @@ Window {
         }
     }
 
-    function updateSelectedFromModel() {
-        if (selectedSlot < 0 || selectedSlot >= slotModel.count) {
+    function resetCheckpointSnapshots() {
+        for (var i = 0; i < checkpointModel.count; ++i) {
+            checkpointModel.setProperty(i, "snapshotReady", false)
+            checkpointModel.setProperty(i, "snapshotRevision", 0)
+        }
+    }
+
+    function updateCheckpointSnapshots(slotIndex) {
+        if (!cameraController.hasFrame(slotIndex)) {
             return
         }
-        var item = slotModel.get(selectedSlot)
-        selectedTitle = item.title
-        selectedStatus = item.status
-        selectedDetail = item.detail
-        selectedRevision = item.revision
-        selectedConnected = item.connected
+
+        for (var i = 0; i < checkpointModel.count; ++i) {
+            var item = checkpointModel.get(i)
+            if (item.snapshotReady || item.result === "WAIT") {
+                continue
+            }
+
+            var snapshotRevision = cameraController.captureSnapshot(slotIndex, i)
+            if (snapshotRevision > 0) {
+                checkpointModel.setProperty(i, "snapshotReady", true)
+                checkpointModel.setProperty(i, "snapshotRevision", snapshotRevision)
+                addLog("AI", "Checkpoint Slot " + item.slotNo + " captured: " + item.name)
+            }
+        }
     }
 
-    function resetSlot(index) {
-        var slotNo = ("0" + (index + 1)).slice(-2)
-        slotModel.setProperty(index, "title", "通道 " + slotNo + " - 空置")
-        slotModel.setProperty(index, "status", "empty")
-        slotModel.setProperty(index, "detail", "等待相机接入...")
-        slotModel.setProperty(index, "connected", false)
-        slotModel.setProperty(index, "url", "")
-        slotModel.setProperty(index, "revision", slotModel.get(index).revision + 1)
-    }
-
-    OverviewPage {
-        id: overviewPage
+    MonitorDetailPage {
+        id: detailPage
         anchors.fill: parent
-        visible: root.page === "overview"
-        slotModel: slotModel
+        slotIndex: root.slotIndex
+        title: root.cameraTitle
+        status: root.cameraStatus
+        detail: root.cameraDetail
+        revision: root.cameraRevision
+        connected: root.cameraConnected
         logModel: logModel
+        checkpointModel: checkpointModel
         controller: cameraController
-        selectedSlot: root.selectedSlot
+        showBackButton: false
 
-        onAddRequested: function(slotIndex) {
-            root.selectedSlot = slotIndex
+        onAddCameraRequested: function(slotIndex) {
+            root.slotIndex = slotIndex
             cameraDialog.openForSlot(slotIndex)
         }
 
         onReleaseRequested: function(slotIndex) {
             cameraController.closeSlot(slotIndex)
         }
-
-        onOpenRequested: function(slotIndex) {
-            root.selectedSlot = slotIndex
-            root.updateSelectedFromModel()
-            root.page = "detail"
-        }
-
-        onClearLogsRequested: logModel.clear()
-    }
-
-    MonitorDetailPage {
-        id: detailPage
-        anchors.fill: parent
-        visible: root.page === "detail"
-        slotIndex: root.selectedSlot
-        title: root.selectedTitle
-        status: root.selectedStatus
-        detail: root.selectedDetail
-        revision: root.selectedRevision
-        connected: root.selectedConnected
-        logModel: logModel
-        controller: cameraController
-
-        onBackRequested: root.page = "overview"
-        onReleaseRequested: function(slotIndex) {
-            cameraController.closeSlot(slotIndex)
-            root.page = "overview"
-        }
     }
 
     CameraConfigDialog {
         id: cameraDialog
-        visible: false
 
         onAccepted: function(slotIndex, config) {
-            root.selectedSlot = slotIndex
-            slotModel.setProperty(slotIndex, "title", "通道 " + ("0" + (slotIndex + 1)).slice(-2) + " - " + config.cameraName)
-            slotModel.setProperty(slotIndex, "status", "connecting")
-            slotModel.setProperty(slotIndex, "detail", "正在连接 " + config.ip + ":" + config.rtspPort)
-            slotModel.setProperty(slotIndex, "connected", false)
+            root.slotIndex = slotIndex
+            resetCheckpointSnapshots()
+            root.cameraTitle = "Channel " + ("0" + (slotIndex + 1)).slice(-2) + " - " + config.cameraName
+            root.cameraStatus = "connecting"
+            root.cameraDetail = "Connecting to " + config.ip + ":" + config.rtspPort
+            root.cameraConnected = false
             addLog("CAMERA", "Open slot " + (slotIndex + 1) + " with " + config.ip + ":" + config.rtspPort + ".")
+
             var ok = cameraController.openSlot(slotIndex, config)
+            if (!ok) {
+                root.cameraStatus = "error"
+                root.cameraDetail = "Open failed."
+            }
             addLog(ok ? "CAMERA" : "ERROR", "cameraController.openSlot returned " + ok)
+        }
+
+        onCancelled: {
+            addLog("CAMERA", "Camera dialog cancelled.")
         }
     }
 
@@ -147,46 +134,48 @@ Window {
         target: cameraController
 
         function onFrameChanged(slotIndex, revision) {
-            slotModel.setProperty(slotIndex, "revision", revision)
-            if (cameraController.hasFrame(slotIndex)) {
-                slotModel.setProperty(slotIndex, "connected", true)
-                slotModel.setProperty(slotIndex, "status", "online")
-                slotModel.setProperty(slotIndex, "detail", "实时预览 640x360 / 主码流 / TCP")
+            if (root.slotIndex !== slotIndex) {
+                return
             }
-            if (root.selectedSlot === slotIndex) {
-                root.updateSelectedFromModel()
+            root.cameraRevision = revision
+            if (cameraController.hasFrame(slotIndex)) {
+                root.cameraConnected = true
+                root.cameraStatus = "online"
+                root.cameraDetail = "Live preview is available."
+                updateCheckpointSnapshots(slotIndex)
             }
         }
 
         function onSlotStatusChanged(slotIndex, status, detail) {
-            slotModel.setProperty(slotIndex, "status", status)
-            slotModel.setProperty(slotIndex, "detail", detail)
+            if (root.slotIndex !== slotIndex) {
+                return
+            }
+            root.cameraStatus = status
+            root.cameraDetail = detail
             if (status === "error") {
-                slotModel.setProperty(slotIndex, "connected", false)
-                addLog("ERROR", "Slot " + (slotIndex + 1) + ": " + detail)
-            } else {
-                addLog("CAMERA", "Slot " + (slotIndex + 1) + ": " + detail)
+                root.cameraConnected = false
             }
-            if (root.selectedSlot === slotIndex) {
-                root.updateSelectedFromModel()
-            }
+            addLog(status === "error" ? "ERROR" : "CAMERA", "Slot " + (slotIndex + 1) + ": " + detail)
         }
 
         function onSlotOpened(slotIndex, cameraName, url) {
-            slotModel.setProperty(slotIndex, "url", url)
-            slotModel.setProperty(slotIndex, "title", "通道 " + ("0" + (slotIndex + 1)).slice(-2) + " - " + cameraName)
-            addLog("CAMERA", "RTSP URL: " + url)
-            if (root.selectedSlot === slotIndex) {
-                root.updateSelectedFromModel()
+            if (root.slotIndex !== slotIndex) {
+                return
             }
+            root.cameraTitle = "Channel " + ("0" + (slotIndex + 1)).slice(-2) + " - " + cameraName
+            addLog("CAMERA", "RTSP URL: " + url)
         }
 
         function onSlotClosed(slotIndex) {
-            root.resetSlot(slotIndex)
-            addLog("CAMERA", "Slot " + (slotIndex + 1) + " released.")
-            if (root.selectedSlot === slotIndex) {
-                root.updateSelectedFromModel()
+            if (root.slotIndex !== slotIndex) {
+                return
             }
+            root.cameraStatus = "empty"
+            root.cameraDetail = "Double-click the display area to add a camera."
+            root.cameraConnected = false
+            root.cameraRevision = root.cameraRevision + 1
+            resetCheckpointSnapshots()
+            addLog("CAMERA", "Slot " + (slotIndex + 1) + " released.")
         }
 
         function onLogMessage(type, message) {

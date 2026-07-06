@@ -79,6 +79,10 @@ bool CameraController::openSlot(int slotIndex, const QVariant &config)
     {
         QMutexLocker locker(&slot.mutex);
         slot.frame = QImage();
+        for (QImage &snapshot : slot.snapshots) {
+            snapshot = QImage();
+        }
+        slot.snapshotRevisions.fill(0);
         ++slot.revision;
     }
 
@@ -86,8 +90,23 @@ bool CameraController::openSlot(int slotIndex, const QVariant &config)
 
     connect(thread, &QThread::started, worker, &CameraStreamWorker::process);
     connect(worker, &CameraStreamWorker::frameReady, this, &CameraController::handleFrameReady);
-    connect(worker, &CameraStreamWorker::statusChanged, this, &CameraController::slotStatusChanged);
-    connect(worker, &CameraStreamWorker::logMessage, this, &CameraController::logMessage);
+    connect(worker, &CameraStreamWorker::statusChanged, this,
+            [this](int changedSlot, const QString &status, const QString &detail) {
+                const QString line = QStringLiteral("Slot %1 status=%2 detail=%3")
+                                         .arg(changedSlot + 1)
+                                         .arg(status, detail);
+                if (status == QStringLiteral("error")) {
+                    qWarning().noquote() << line;
+                } else {
+                    qInfo().noquote() << line;
+                }
+                emit slotStatusChanged(changedSlot, status, detail);
+            });
+    connect(worker, &CameraStreamWorker::logMessage, this,
+            [this](const QString &type, const QString &message) {
+                qInfo().noquote() << QStringLiteral("[%1] %2").arg(type, message);
+                emit logMessage(type, message);
+            });
     connect(worker, &CameraStreamWorker::finished, this, &CameraController::handleWorkerFinished);
     connect(worker, &CameraStreamWorker::finished, thread, &QThread::quit);
     connect(thread, &QThread::finished, worker, &QObject::deleteLater);
@@ -109,6 +128,30 @@ void CameraController::closeSlot(int slotIndex)
 QString CameraController::frameSource(int slotIndex, int revision) const
 {
     return QStringLiteral("image://camera/slot%1?rev=%2").arg(slotIndex).arg(revision);
+}
+
+QString CameraController::snapshotSource(int slotIndex, int checkpointIndex, int revision) const
+{
+    return QStringLiteral("image://camera/snapshot%1_%2?rev=%3")
+        .arg(slotIndex)
+        .arg(checkpointIndex)
+        .arg(revision);
+}
+
+int CameraController::captureSnapshot(int slotIndex, int checkpointIndex)
+{
+    if (!isValidSlot(slotIndex) || !isValidCheckpoint(checkpointIndex)) {
+        return 0;
+    }
+
+    SlotState &slot = m_slots[slotIndex];
+    QMutexLocker locker(&slot.mutex);
+    if (slot.frame.isNull()) {
+        return 0;
+    }
+
+    slot.snapshots[checkpointIndex] = slot.frame;
+    return ++slot.snapshotRevisions[checkpointIndex];
 }
 
 bool CameraController::hasFrame(int slotIndex) const
@@ -137,6 +180,23 @@ QImage CameraController::frameForSlot(int slotIndex, QSize *size) const
         *size = slot.frame.size();
     }
     return slot.frame;
+}
+
+QImage CameraController::snapshotForSlot(int slotIndex, int checkpointIndex, QSize *size) const
+{
+    if (!isValidSlot(slotIndex) || !isValidCheckpoint(checkpointIndex)) {
+        if (size) {
+            *size = QSize();
+        }
+        return QImage();
+    }
+
+    const SlotState &slot = m_slots[slotIndex];
+    QMutexLocker locker(&slot.mutex);
+    if (size) {
+        *size = slot.snapshots[checkpointIndex].size();
+    }
+    return slot.snapshots[checkpointIndex];
 }
 
 void CameraController::handleFrameReady(int slotIndex, const QImage &image)
@@ -212,6 +272,12 @@ bool CameraController::isValidSlot(int slotIndex) const
     return slotIndex >= 0 && slotIndex < static_cast<int>(m_slots.size());
 }
 
+bool CameraController::isValidCheckpoint(int checkpointIndex) const
+{
+    return checkpointIndex >= 0
+        && checkpointIndex < static_cast<int>(m_slots.front().snapshots.size());
+}
+
 void CameraController::stopSlot(int slotIndex, bool emitClosed)
 {
     if (!isValidSlot(slotIndex)) {
@@ -240,6 +306,10 @@ void CameraController::stopSlot(int slotIndex, bool emitClosed)
     {
         QMutexLocker locker(&slot.mutex);
         slot.frame = QImage();
+        for (QImage &snapshot : slot.snapshots) {
+            snapshot = QImage();
+        }
+        slot.snapshotRevisions.fill(0);
         ++slot.revision;
     }
 

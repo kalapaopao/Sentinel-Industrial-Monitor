@@ -3,9 +3,7 @@
         <file>qml/Main.qml</file>
         <file>qml/components/AppButton.qml</file>
         <file>qml/components/CameraConfigDialog.qml</file>
-        <file>qml/components/CameraSlot.qml</file>
         <file>qml/components/LabeledInput.qml</file>
         <file>qml/pages/MonitorDetailPage.qml</file>
-        <file>qml/pages/OverviewPage.qml</file>
     </qresource>
 </RCC>

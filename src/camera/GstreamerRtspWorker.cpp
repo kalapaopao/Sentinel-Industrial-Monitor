@@ -1,10 +1,14 @@
 #include "GstreamerRtspWorker.h"
 
 #include <QDebug>
+#include <QElapsedTimer>
+#include <QRegularExpression>
 #include <QThread>
+#include <QUrl>
 
 #include <gst/app/gstappsink.h>
 #include <gst/gst.h>
+#include <gst/video/video.h>
 
 #include <mutex>
 
@@ -21,8 +25,12 @@ struct PipelineContext {
     GstElement *capsFilter = nullptr;
     GstElement *sink = nullptr;
     bool linked = false;
+    bool loggedSinkCaps = false;
+    bool loggedUnsupportedFormat = false;
     int targetWidth = 640;
     int targetHeight = 360;
+    QString outputFormat = QStringLiteral("BGRx");
+    QElapsedTimer decodeTimer;
 };
 
 QString gstErrorMessage(GstMessage *message)
@@ -54,6 +62,21 @@ QString targetPolicyName()
 #else
     return QStringLiteral("GStreamer policy");
 #endif
+}
+
+QString sanitizeUrl(const QString &url)
+{
+    QString sanitized = url;
+    sanitized.replace(QRegularExpression(QStringLiteral("(password=)[^&]*")),
+                      QStringLiteral("\\1******"));
+    sanitized.replace(QRegularExpression(QStringLiteral("(rtsp://[^:/@]+:)[^@]*(@)")),
+                      QStringLiteral("\\1******\\2"));
+    return sanitized;
+}
+
+QString percentEncoded(const QString &value)
+{
+    return QString::fromLatin1(QUrl::toPercentEncoding(value));
 }
 
 GstElement *makeFirstAvailableDecoder(const char *encodingName, QString *decoderName)
@@ -96,27 +119,78 @@ GstFlowReturn onNewSample(GstElement *sink, gpointer userData)
 
     GstCaps *caps = gst_sample_get_caps(sample);
     GstBuffer *buffer = gst_sample_get_buffer(sample);
-    GstMapInfo map;
-    if (!caps || !buffer || !gst_buffer_map(buffer, &map, GST_MAP_READ)) {
+    if (!caps || !buffer) {
         gst_sample_unref(sample);
         return GST_FLOW_ERROR;
     }
 
-    int width = context->targetWidth;
-    int height = context->targetHeight;
-    const GstStructure *structure = gst_caps_get_structure(caps, 0);
-    if (structure) {
-        gst_structure_get_int(structure, "width", &width);
-        gst_structure_get_int(structure, "height", &height);
+    GstVideoInfo info;
+    gst_video_info_init(&info);
+    if (!gst_video_info_from_caps(&info, caps)) {
+        if (context->worker) {
+            context->worker->deliverStatus(QStringLiteral("error"),
+                                           QStringLiteral("Could not parse appsink video caps."));
+        }
+        gst_sample_unref(sample);
+        return GST_FLOW_ERROR;
     }
 
-    QImage frame(static_cast<const uchar *>(map.data),
-                 width,
-                 height,
-                 width * 4,
-                 QImage::Format_ARGB32);
+    GstVideoFrame videoFrame;
+    if (!gst_video_frame_map(&videoFrame, &info, buffer, GST_MAP_READ)) {
+        if (context->worker) {
+            context->worker->deliverStatus(QStringLiteral("error"),
+                                           QStringLiteral("Could not map appsink video frame."));
+        }
+        gst_sample_unref(sample);
+        return GST_FLOW_ERROR;
+    }
+
+    const GstVideoFormat gstFormat = GST_VIDEO_INFO_FORMAT(&info);
+    QImage::Format imageFormat = QImage::Format_Invalid;
+    switch (gstFormat) {
+    case GST_VIDEO_FORMAT_BGRx:
+        imageFormat = QImage::Format_RGB32;
+        break;
+    case GST_VIDEO_FORMAT_BGRA:
+        imageFormat = QImage::Format_ARGB32;
+        break;
+    case GST_VIDEO_FORMAT_RGBA:
+        imageFormat = QImage::Format_RGBA8888;
+        break;
+    default:
+        if (!context->loggedUnsupportedFormat && context->worker) {
+            context->loggedUnsupportedFormat = true;
+            context->worker->deliverStatus(
+                QStringLiteral("error"),
+                QStringLiteral("Unsupported appsink video format: %1")
+                    .arg(QString::fromLatin1(gst_video_format_to_string(gstFormat))));
+        }
+        gst_video_frame_unmap(&videoFrame);
+        gst_sample_unref(sample);
+        return GST_FLOW_OK;
+    }
+
+    const int width = GST_VIDEO_INFO_WIDTH(&info);
+    const int height = GST_VIDEO_INFO_HEIGHT(&info);
+    const int stride = GST_VIDEO_FRAME_PLANE_STRIDE(&videoFrame, 0);
+    const uchar *data = static_cast<const uchar *>(GST_VIDEO_FRAME_PLANE_DATA(&videoFrame, 0));
+
+    if (!context->loggedSinkCaps && context->worker) {
+        context->loggedSinkCaps = true;
+        gchar *capsText = gst_caps_to_string(caps);
+        context->worker->deliverLog(
+            QStringLiteral("CAMERA"),
+            QStringLiteral("appsink negotiated caps: %1, stride=%2, qimage=%3.")
+                .arg(QString::fromUtf8(capsText ? capsText : "unknown"))
+                .arg(stride)
+                .arg(imageFormat == QImage::Format_RGB32 ? QStringLiteral("RGB32")
+                                                          : QStringLiteral("ARGB/RGBA")));
+        g_free(capsText);
+    }
+
+    QImage frame(data, width, height, stride, imageFormat);
     QImage copy = frame.copy();
-    gst_buffer_unmap(buffer, &map);
+    gst_video_frame_unmap(&videoFrame);
     gst_sample_unref(sample);
 
     if (!copy.isNull() && context->worker) {
@@ -125,11 +199,16 @@ GstFlowReturn onNewSample(GstElement *sink, gpointer userData)
             context->worker->deliverStatus(QStringLiteral("online"), QStringLiteral("Live stream started."));
         }
         if (decoded == 1 || decoded % 50 == 0) {
+            const qint64 elapsedMs = context->decodeTimer.isValid()
+                ? qMax<qint64>(1, context->decodeTimer.elapsed())
+                : 1;
+            const double fps = decoded * 1000.0 / elapsedMs;
             context->worker->deliverLog(QStringLiteral("CAMERA"),
-                                        QStringLiteral("GStreamer decoded frame %1, size %2x%3.")
+                                        QStringLiteral("GStreamer decoded frame %1, size %2x%3, avg fps %4.")
                                             .arg(decoded)
                                             .arg(copy.width())
-                                            .arg(copy.height()));
+                                            .arg(copy.height())
+                                            .arg(fps, 0, 'f', 1));
         }
         context->worker->deliverFrame(copy);
     }
@@ -184,7 +263,7 @@ bool createCodecChain(PipelineContext *context, const char *encodingName)
     }
 
     GstCaps *outputCaps = gst_caps_new_simple("video/x-raw",
-                                              "format", G_TYPE_STRING, "BGRA",
+                                              "format", G_TYPE_STRING, "BGRx",
                                               "width", G_TYPE_INT, context->targetWidth,
                                               "height", G_TYPE_INT, context->targetHeight,
                                               NULL);
@@ -231,10 +310,13 @@ bool createCodecChain(PipelineContext *context, const char *encodingName)
     gst_element_sync_state_with_parent(context->sink);
 
     context->worker->deliverLog(QStringLiteral("CAMERA"),
-                                QStringLiteral("GStreamer pipeline: rtspsrc -> %1 -> %2 -> %3 -> appsink.")
+                                QStringLiteral("GStreamer pipeline: rtspsrc -> %1 -> %2 -> %3 -> videoconvert -> videoscale -> %4 %5x%6 -> appsink.")
                                     .arg(QString::fromLatin1(depayName),
                                          QString::fromLatin1(parseName),
-                                         decoderName));
+                                         decoderName,
+                                         context->outputFormat)
+                                    .arg(context->targetWidth)
+                                    .arg(context->targetHeight));
     context->worker->deliverStatus(QStringLiteral("connecting"),
                                    QStringLiteral("Decoder backend: %1").arg(decoderName));
     return true;
@@ -267,6 +349,12 @@ void onRtspPadAdded(GstElement *source, GstPad *pad, gpointer userData)
         gst_caps_unref(caps);
         return;
     }
+
+    gchar *capsText = gst_caps_to_string(caps);
+    context->worker->deliverLog(QStringLiteral("CAMERA"),
+                                QStringLiteral("RTSP video pad caps: %1.")
+                                    .arg(QString::fromUtf8(capsText ? capsText : "unknown")));
+    g_free(capsText);
 
     if (!createCodecChain(context, encodingName)) {
         gst_caps_unref(caps);
@@ -307,9 +395,13 @@ void GstreamerRtspWorker::process()
 
     const QString url = buildRtspUrl();
     deliverLog(QStringLiteral("CAMERA"),
-               QStringLiteral("Slot %1 opening %2 via GStreamer/%3.")
+               QStringLiteral("Slot %1 opening %2 via GStreamer/%3, stream=%4, target=%5x%6.")
                    .arg(m_slotIndex + 1)
-                   .arg(url, m_config.tcpTransport ? QStringLiteral("TCP") : QStringLiteral("UDP")));
+                   .arg(sanitizeUrl(url),
+                        m_config.tcpTransport ? QStringLiteral("TCP") : QStringLiteral("UDP"))
+                   .arg(m_config.mainStream ? 0 : 1)
+                   .arg(m_config.targetWidth)
+                   .arg(m_config.targetHeight));
     deliverLog(QStringLiteral("CAMERA"),
                QStringLiteral("GStreamer target policy: %1.").arg(targetPolicyName()));
 
@@ -329,14 +421,27 @@ void GstreamerRtspWorker::process()
     context.pipeline = pipeline;
     context.targetWidth = m_config.targetWidth;
     context.targetHeight = m_config.targetHeight;
+    context.decodeTimer.start();
 
     const guint protocols = m_config.tcpTransport ? 4u : 1u;
+    const QByteArray urlBytes = url.toUtf8();
+    const QByteArray userBytes = m_config.username.toUtf8();
+    const QByteArray passwordBytes = m_config.password.toUtf8();
     g_object_set(G_OBJECT(source),
-                 "location", url.toUtf8().constData(),
+                 "location", urlBytes.constData(),
                  "protocols", protocols,
                  "latency", 80,
                  "drop-on-latency", TRUE,
                  NULL);
+    if (!m_config.username.trimmed().isEmpty()) {
+        g_object_set(G_OBJECT(source),
+                     "user-id", userBytes.constData(),
+                     "user-pw", passwordBytes.constData(),
+                     NULL);
+        deliverLog(QStringLiteral("CAMERA"),
+                   QStringLiteral("rtspsrc auth configured with user '%1' and redacted password.")
+                       .arg(m_config.username));
+    }
 
     gst_bin_add(GST_BIN(pipeline), source);
     g_signal_connect(source, "pad-added", G_CALLBACK(onRtspPadAdded), &context);
@@ -439,7 +544,15 @@ QString GstreamerRtspWorker::buildRtspUrl() const
     }
 
     const int streamId = m_config.mainStream ? 0 : 1;
-    return QStringLiteral("rtsp://%1:%2/user=%3&password=%4&channel=%5&stream=%6.sdp?")
+    QString userInfo;
+    if (!m_config.username.isEmpty()) {
+        userInfo = QStringLiteral("%1:%2@")
+                       .arg(percentEncoded(m_config.username),
+                            percentEncoded(m_config.password));
+    }
+
+    return QStringLiteral("rtsp://%1%2:%3/user=%4&password=%5&channel=%6&stream=%7.sdp?")
+        .arg(userInfo)
         .arg(m_config.ip)
         .arg(m_config.rtspPort)
         .arg(m_config.username)

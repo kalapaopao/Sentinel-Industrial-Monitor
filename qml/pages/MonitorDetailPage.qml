@@ -1,20 +1,24 @@
 import QtQuick 2.15
+import QtQuick.Controls 2.15
 import "../components"
 
 Item {
     id: root
 
     property int slotIndex: 0
-    property string title: "通道 01"
-    property string status: "online"
-    property string detail: ""
+    property string title: "Channel 01"
+    property string status: "empty"
+    property string detail: "等待接入画面"
     property int revision: 0
     property bool connected: false
     property var logModel
+    property var checkpointModel
     property var controller
+    property bool showBackButton: true
+    property bool showDetectionOverlays: false
+    property string bottomPanelMode: "log"
+    property string currentTimeText: ""
 
-    // These data objects are intentionally exposed as page properties. Later the
-    // recognition backend can replace them with live station/SOP results.
     property string stationName: "组装线 A"
     property string operatorName: "张三"
     property string workMode: "常规顺序"
@@ -48,17 +52,23 @@ Item {
     property real contentBottom: height - pageMargin
     property real contentHeight: Math.max(0, contentBottom - contentTop)
     property real leftWidth: Math.max(520, width - pageMargin * 2 - gap - rightWidth)
-    property real logHeight: Math.max(112, Math.min(170, contentHeight * 0.22))
-    property real videoAvailableHeight: Math.max(220, contentHeight - logHeight - gap)
-    property real videoHeight: Math.max(240, Math.min(videoAvailableHeight, leftWidth * 9 / 16))
+    property real logHeight: Math.max(112, Math.min(178, contentHeight * 0.23))
+    property real videoHeight: Math.max(240, Math.min(contentHeight - logHeight - gap, leftWidth * 9 / 16))
     property real rightAvailableHeight: Math.max(0, contentHeight - gap * 2)
     property real productionPanelHeight: Math.max(188, Math.min(250, rightAvailableHeight * 0.32))
     property real sopPanelHeight: Math.max(240, Math.min(330, rightAvailableHeight * 0.44))
     property real devicePanelHeight: Math.max(118, rightAvailableHeight - productionPanelHeight - sopPanelHeight)
-    property real compactScale: Math.max(0.82, Math.min(1.0, height / 900))
 
     signal backRequested()
     signal releaseRequested(int slotIndex)
+    signal addCameraRequested(int slotIndex)
+
+    function updateCurrentTimeText() {
+        var now = new Date()
+        root.currentTimeText = ("0" + now.getHours()).slice(-2) + ":" +
+                               ("0" + now.getMinutes()).slice(-2) + ":" +
+                               ("0" + now.getSeconds()).slice(-2)
+    }
 
     function statusText() {
         if (root.status === "online") {
@@ -99,6 +109,14 @@ Item {
         return "#F8F8F8"
     }
 
+    Timer {
+        interval: 1000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: root.updateCurrentTimeText()
+    }
+
     Rectangle {
         anchors.fill: parent
         color: "#F9F9F9"
@@ -118,7 +136,8 @@ Item {
             anchors.left: parent.left
             anchors.leftMargin: root.pageMargin
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(92, Math.min(112, root.width * 0.07))
+            visible: root.showBackButton
+            width: root.showBackButton ? Math.max(92, Math.min(112, root.width * 0.07)) : 0
             height: Math.max(36, Math.min(42, root.headerHeight * 0.56))
             text: "返回概览"
             normalColor: "#FFFFFF"
@@ -128,19 +147,9 @@ Item {
             onClicked: root.backRequested()
         }
 
-        Rectangle {
-            id: headerDivider
-            anchors.left: backButton.right
-            anchors.leftMargin: Math.max(18, root.gap)
-            anchors.verticalCenter: parent.verticalCenter
-            width: 1
-            height: Math.max(28, root.headerHeight * 0.44)
-            color: "#4DD9C3AD"
-        }
-
         Column {
-            anchors.left: headerDivider.right
-            anchors.leftMargin: Math.max(18, root.gap)
+            anchors.left: root.showBackButton ? backButton.right : parent.left
+            anchors.leftMargin: root.showBackButton ? Math.max(22, root.gap) : root.pageMargin
             anchors.right: headerKpis.left
             anchors.rightMargin: Math.max(16, root.gap)
             anchors.verticalCenter: parent.verticalCenter
@@ -155,36 +164,23 @@ Item {
                     color: "#1B1B1B"
                     font.pixelSize: Math.max(18, Math.min(21, root.headerHeight * 0.29))
                     font.weight: Font.Black
-                    width: Math.min(360, parent.width - statusBadge.width - 12)
+                    width: Math.min(360, parent.width)
                     elide: Text.ElideRight
-                }
-
-                Rectangle {
-                    id: statusBadge
-                    width: statusLabel.implicitWidth + 24
-                    height: 22
-                    radius: 11
-                    color: root.status === "online" ? "#DCFCE7" : (root.status === "error" ? "#FDE2DD" : "#F5E9DF")
-                    anchors.verticalCenter: parent.verticalCenter
-
-                    Text {
-                        id: statusLabel
-                        anchors.centerIn: parent
-                        text: root.statusText()
-                        color: root.status === "online" ? "#15803D" : (root.status === "error" ? "#BA1A1A" : "#954A00")
-                        font.pixelSize: 10
-                        font.weight: Font.Bold
-                    }
                 }
             }
 
-            Text {
+            Row {
                 width: parent.width
-                text: "工位 " + root.stationName + " / 作业员 " + root.operatorName + " / 模式 " + root.workMode
-                color: "#80544433"
-                font.pixelSize: 10
-                font.weight: Font.Bold
-                elide: Text.ElideRight
+                spacing: 12
+
+                Text {
+                    width: Math.min(360, parent.width)
+                    text: "工位 " + root.stationName + " / 作业员 " + root.operatorName + " / 模式 " + root.workMode
+                    color: "#80544433"
+                    font.pixelSize: 10
+                    font.weight: Font.Bold
+                    elide: Text.ElideRight
+                }
             }
         }
 
@@ -197,8 +193,8 @@ Item {
 
             Repeater {
                 model: [
-                    { label: "状态", value: root.stationState, color: "#16A34A" },
-                    { label: "良率", value: root.yieldRate.toFixed(2) + "%", color: "#F59E0B" }
+                    { label: "状态", value: root.statusText(), color: "#16A34A", isStatus: true },
+                    { label: "良率", value: root.yieldRate.toFixed(2) + "%", color: "#F59E0B", isStatus: false }
                 ]
 
                 Column {
@@ -214,6 +210,25 @@ Item {
                         elide: Text.ElideRight
                     }
 
+                    Rectangle {
+                        width: Math.min(parent.width, statusKpiLabel.implicitWidth + 24)
+                        height: 22
+                        radius: 11
+                        x: parent.width - width
+                        visible: modelData.isStatus
+                        color: root.status === "online" ? "#DCFCE7" : (root.status === "error" ? "#FDE2DD" : "#F5E9DF")
+
+                        Text {
+                            id: statusKpiLabel
+                            anchors.centerIn: parent
+                            text: modelData.value
+                            color: root.status === "online" ? "#15803D" : (root.status === "error" ? "#BA1A1A" : "#954A00")
+                            font.pixelSize: 10
+                            font.weight: Font.Bold
+                            elide: Text.ElideRight
+                        }
+                    }
+
                     Text {
                         width: parent.width
                         text: modelData.value
@@ -222,6 +237,7 @@ Item {
                         font.weight: Font.Bold
                         horizontalAlignment: Text.AlignRight
                         elide: Text.ElideRight
+                        visible: !modelData.isStatus
                     }
                 }
             }
@@ -323,40 +339,11 @@ Item {
             }
         }
 
-        Repeater {
-            model: [
-                { x: 0.22, y: 0.16, w: 0.18, h: 0.27, label: "人员检测 0.98", color: "#F59E0B" },
-                { x: 0.38, y: 0.44, w: 0.14, h: 0.2, label: "关键部件 0.92", color: "#B45309" }
-            ]
-
-            Rectangle {
-                x: videoPanel.width * modelData.x
-                y: videoPanel.height * modelData.y
-                width: videoPanel.width * modelData.w
-                height: videoPanel.height * modelData.h
-                color: "#00000000"
-                border.width: 2
-                border.color: modelData.color
-                visible: root.connected
-
-                Rectangle {
-                    x: 0
-                    y: -24
-                    width: tagText.implicitWidth + 16
-                    height: 22
-                    radius: 5
-                    color: modelData.color
-
-                    Text {
-                        id: tagText
-                        anchors.centerIn: parent
-                        text: modelData.label
-                        color: "#FFFFFF"
-                        font.pixelSize: 10
-                        font.weight: Font.Bold
-                    }
-                }
-            }
+        MouseArea {
+            anchors.fill: parent
+            enabled: !root.connected
+            cursorShape: Qt.PointingHandCursor
+            onDoubleClicked: root.addCameraRequested(root.slotIndex)
         }
     }
 
@@ -371,36 +358,80 @@ Item {
         border.color: "#EEE8E3"
         clip: true
 
-        Row {
-            id: logHeader
+        Item {
+            id: bottomHeader
             x: Math.max(16, parent.width * 0.014)
             y: Math.max(10, parent.height * 0.08)
             width: parent.width - x * 2
-            height: 22
+            height: 28
 
-            Text {
-                width: parent.width * 0.45
-                text: "作业检测日志"
-                color: "#6D625B"
-                font.pixelSize: Math.max(11, Math.min(12, parent.height * 0.58))
-                font.weight: Font.Bold
-                elide: Text.ElideRight
+            Row {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 22
+
+                Repeater {
+                    model: [
+                        { key: "log", label: "作业检测日志" },
+                        { key: "snapshots", label: "检测快照" }
+                    ]
+
+                    Item {
+                        width: tabLabel.implicitWidth
+                        height: bottomHeader.height
+
+                        Text {
+                            id: tabLabel
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData.label
+                            color: root.bottomPanelMode === modelData.key ? "#1B1B1B" : "#8B837E"
+                            font.pixelSize: 12
+                            font.weight: root.bottomPanelMode === modelData.key ? Font.Bold : Font.Medium
+                        }
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: 2
+                            radius: 1
+                            color: root.bottomPanelMode === modelData.key ? "#A65F18" : "#00000000"
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.bottomPanelMode = modelData.key
+                        }
+                    }
+                }
             }
 
-            Text {
-                width: parent.width * 0.55
-                text: "导出记录    清空"
-                color: "#A65F18"
-                font.pixelSize: 10
-                font.weight: Font.Bold
-                horizontalAlignment: Text.AlignRight
-                elide: Text.ElideRight
+            Row {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 18
+
+                Text {
+                    text: "导出记录"
+                    color: "#A65F18"
+                    font.pixelSize: 10
+                    font.weight: Font.Bold
+                }
+
+                Text {
+                    text: "清空"
+                    color: "#A65F18"
+                    font.pixelSize: 10
+                    font.weight: Font.Bold
+                }
             }
         }
 
         ListView {
-            x: logHeader.x
-            y: logHeader.y + logHeader.height + Math.max(8, parent.height * 0.06)
+            visible: root.bottomPanelMode === "log"
+            x: bottomHeader.x
+            y: bottomHeader.y + bottomHeader.height + Math.max(8, parent.height * 0.06)
             width: parent.width - x * 2
             height: Math.max(40, parent.height - y - 10)
             clip: true
@@ -439,6 +470,87 @@ Item {
                 }
             }
         }
+
+        Flickable {
+            id: checkpointFlickable
+            visible: root.bottomPanelMode === "snapshots"
+            x: bottomHeader.x
+            y: bottomHeader.y + bottomHeader.height + Math.max(8, parent.height * 0.06)
+            width: parent.width - x * 2
+            height: Math.max(40, parent.height - y - 16)
+            contentWidth: checkpointRow.width
+            contentHeight: height
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+
+            Row {
+                id: checkpointRow
+                height: parent.height
+                spacing: 12
+
+                Repeater {
+                    model: root.checkpointModel
+
+                    Rectangle {
+                        width: Math.max(178, Math.min(210, checkpointFlickable.width * 0.22))
+                        height: checkpointFlickable.height
+                        radius: 12
+                        color: snapshotReady ? "#FFFFFF" : "#F3F4F6"
+                        border.color: snapshotReady ? "#E7D8C8" : "#D1D5DB"
+                        clip: true
+
+                        Rectangle {
+                            id: snapshotFrame
+                            x: 8
+                            y: 8
+                            width: parent.width - 16
+                            height: Math.max(58, parent.height - 48)
+                            radius: 10
+                            color: snapshotReady ? "#111111" : "#E5E7EB"
+                            clip: true
+
+                            Image {
+                                anchors.fill: parent
+                                source: snapshotReady && root.controller
+                                    ? root.controller.snapshotSource(root.slotIndex, index, snapshotRevision)
+                                    : ""
+                                cache: false
+                                asynchronous: false
+                                fillMode: Image.PreserveAspectCrop
+                                visible: snapshotReady
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                width: parent.width - 16
+                                text: snapshotReady ? "" : "待检测"
+                                color: "#8B949E"
+                                font.pixelSize: 13
+                                font.weight: Font.Bold
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        Text {
+                            x: 8
+                            y: snapshotFrame.y + snapshotFrame.height + 7
+                            width: parent.width - 16
+                            text: "Slot " + slotNo + "：" + name
+                            color: snapshotReady ? "#38332F" : "#8B949E"
+                            font.pixelSize: 11
+                            font.weight: Font.Bold
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+            }
+
+            ScrollBar.horizontal: ScrollBar {
+                policy: checkpointFlickable.contentWidth > checkpointFlickable.width ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
+            }
+        }
     }
 
     Rectangle {
@@ -470,7 +582,7 @@ Item {
 
             Text {
                 width: parent.width * 0.36
-                text: "更新 17:12:38"
+                text: "更新 " + root.currentTimeText
                 color: "#C3B9B2"
                 font.pixelSize: 10
                 horizontalAlignment: Text.AlignRight
@@ -643,69 +755,72 @@ Item {
             }
         }
 
-        Column {
+        ListView {
             id: sopRows
             x: sopHeader.x
             y: sopTableHeader.y + sopTableHeader.height + 4
             width: parent.width - x * 2
             height: Math.max(80, parent.height - y - 16)
             spacing: Math.max(5, Math.min(10, height * 0.025))
+            clip: true
+            model: root.sopSteps
+            rightMargin: 10
 
-            Repeater {
-                model: root.sopSteps
+            delegate: Rectangle {
+                width: sopRows.width - sopRows.rightMargin
+                height: Math.max(30, Math.min(42, sopRows.height * 0.18))
+                radius: Math.max(9, Math.min(12, height * 0.32))
+                color: root.resultBackground(modelData.result)
 
-                Rectangle {
-                    width: sopRows.width
-                    height: Math.max(30, Math.min(42, (sopRows.height - sopRows.spacing * (root.sopSteps.length - 1)) / root.sopSteps.length))
-                    radius: Math.max(9, Math.min(12, height * 0.32))
-                    color: root.resultBackground(modelData.result)
-
-                    Text {
-                        x: 12
-                        width: parent.width * 0.12
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.no
-                        color: modelData.result === "RUNNING" ? "#F59E0B" : "#8B837E"
-                        font.pixelSize: Math.max(10, Math.min(11, parent.height * 0.3))
-                        font.family: "Consolas"
-                        font.weight: modelData.result === "RUNNING" ? Font.Bold : Font.Normal
-                    }
-
-                    Text {
-                        x: parent.width * 0.16
-                        width: parent.width * 0.42
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.name
-                        color: modelData.result === "RUNNING" ? "#F59E0B" : "#38332F"
-                        font.pixelSize: Math.max(11, Math.min(13, parent.height * 0.34))
-                        font.weight: Font.Medium
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        x: parent.width * 0.62
-                        width: parent.width * 0.18
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.result
-                        color: root.resultColor(modelData.result)
-                        font.pixelSize: Math.max(10, Math.min(11, parent.height * 0.3))
-                        font.weight: Font.Bold
-                        horizontalAlignment: Text.AlignHCenter
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        x: parent.width * 0.8
-                        width: parent.width * 0.16
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.cost
-                        color: "#6F6761"
-                        font.pixelSize: Math.max(10, Math.min(11, parent.height * 0.3))
-                        font.family: "Consolas"
-                        horizontalAlignment: Text.AlignRight
-                        elide: Text.ElideRight
-                    }
+                Text {
+                    x: 12
+                    width: parent.width * 0.12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: modelData.no
+                    color: modelData.result === "RUNNING" ? "#F59E0B" : "#8B837E"
+                    font.pixelSize: Math.max(10, Math.min(11, parent.height * 0.3))
+                    font.family: "Consolas"
+                    font.weight: modelData.result === "RUNNING" ? Font.Bold : Font.Normal
                 }
+
+                Text {
+                    x: parent.width * 0.16
+                    width: parent.width * 0.42
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: modelData.name
+                    color: modelData.result === "RUNNING" ? "#F59E0B" : "#38332F"
+                    font.pixelSize: Math.max(11, Math.min(13, parent.height * 0.34))
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    x: parent.width * 0.62
+                    width: parent.width * 0.18
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: modelData.result
+                    color: root.resultColor(modelData.result)
+                    font.pixelSize: Math.max(10, Math.min(11, parent.height * 0.3))
+                    font.weight: Font.Bold
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    x: parent.width * 0.8
+                    width: parent.width * 0.16
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: modelData.cost
+                    color: "#6F6761"
+                    font.pixelSize: Math.max(10, Math.min(11, parent.height * 0.3))
+                    font.family: "Consolas"
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideRight
+                }
+            }
+
+            ScrollBar.vertical: ScrollBar {
+                policy: sopRows.contentHeight > sopRows.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
             }
         }
     }

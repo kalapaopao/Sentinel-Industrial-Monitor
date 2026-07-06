@@ -57,15 +57,15 @@ win32 {
     }
 } else:unix {
     CONFIG += link_pkgconfig
-    packagesExist(gstreamer-1.0 gstreamer-app-1.0) {
+    packagesExist(gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0) {
         message("Using GStreamer RTSP backend.")
         DEFINES += TL3576NANO_ENABLE_GSTREAMER
-        PKGCONFIG += gstreamer-1.0 gstreamer-app-1.0
+        PKGCONFIG += gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0
         HEADERS += src/camera/GstreamerRtspWorker.h
         SOURCES += src/camera/GstreamerRtspWorker.cpp
     } else {
         tl3576 {
-            error("GStreamer development packages are required for TL3576 builds. Check the sysroot pkg-config paths.")
+            error("GStreamer development packages are required for TL3576 builds: gstreamer-1.0, gstreamer-app-1.0 and gstreamer-video-1.0. Check the sysroot pkg-config paths.")
         }
         !tl3576 {
             warning("GStreamer development packages were not found. Camera backend will be disabled.")

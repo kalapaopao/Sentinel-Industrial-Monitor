@@ -24,9 +24,12 @@ public:
     Q_INVOKABLE bool openSlot(int slotIndex, const QVariant &config);
     Q_INVOKABLE void closeSlot(int slotIndex);
     Q_INVOKABLE QString frameSource(int slotIndex, int revision) const;
+    Q_INVOKABLE QString snapshotSource(int slotIndex, int checkpointIndex, int revision) const;
+    Q_INVOKABLE int captureSnapshot(int slotIndex, int checkpointIndex);
     Q_INVOKABLE bool hasFrame(int slotIndex) const;
 
     QImage frameForSlot(int slotIndex, QSize *size = nullptr) const;
+    QImage snapshotForSlot(int slotIndex, int checkpointIndex, QSize *size = nullptr) const;
 
 signals:
     void frameChanged(int slotIndex, int revision);
@@ -44,6 +47,8 @@ private:
         QThread *thread = nullptr;
         CameraStreamWorker *worker = nullptr;
         QImage frame;
+        std::array<QImage, 8> snapshots;
+        std::array<int, 8> snapshotRevisions{};
         mutable QMutex mutex;
         int revision = 0;
         bool closing = false;
@@ -54,6 +59,7 @@ private:
 
     CameraStreamWorker::Config configFromVariant(const QVariant &config) const;
     bool isValidSlot(int slotIndex) const;
+    bool isValidCheckpoint(int checkpointIndex) const;
     void stopSlot(int slotIndex, bool emitClosed);
 
     std::array<SlotState, 8> m_slots;

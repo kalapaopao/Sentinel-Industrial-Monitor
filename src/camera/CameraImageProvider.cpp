@@ -40,14 +40,24 @@ CameraImageProvider::CameraImageProvider(CameraController *controller)
 QImage CameraImageProvider::requestImage(const QString &id, QSize *size, const QSize &requestedSize)
 {
     int slotIndex = -1;
-    const QRegularExpression pattern(QStringLiteral("^slot(\\d+)"));
-    const QRegularExpressionMatch match = pattern.match(id);
-    if (match.hasMatch()) {
-        slotIndex = match.captured(1).toInt();
+    int checkpointIndex = -1;
+    const QRegularExpression snapshotPattern(QStringLiteral("^snapshot(\\d+)_(\\d+)"));
+    const QRegularExpressionMatch snapshotMatch = snapshotPattern.match(id);
+    if (snapshotMatch.hasMatch()) {
+        slotIndex = snapshotMatch.captured(1).toInt();
+        checkpointIndex = snapshotMatch.captured(2).toInt();
+    } else {
+        const QRegularExpression framePattern(QStringLiteral("^slot(\\d+)"));
+        const QRegularExpressionMatch frameMatch = framePattern.match(id);
+        if (frameMatch.hasMatch()) {
+            slotIndex = frameMatch.captured(1).toInt();
+        }
     }
 
     QImage image;
-    if (m_controller && slotIndex >= 0) {
+    if (m_controller && slotIndex >= 0 && checkpointIndex >= 0) {
+        image = m_controller->snapshotForSlot(slotIndex, checkpointIndex, size);
+    } else if (m_controller && slotIndex >= 0) {
         image = m_controller->frameForSlot(slotIndex, size);
     }
 
@@ -67,15 +77,8 @@ QImage CameraImageProvider::requestImage(const QString &id, QSize *size, const Q
         return roundedFrame(image);
     }
 
-    if (requestedSize.isValid() && requestedSize != image.size()) {
-        image = image.scaled(requestedSize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-        const int x = qMax(0, (image.width() - requestedSize.width()) / 2);
-        const int y = qMax(0, (image.height() - requestedSize.height()) / 2);
-        image = image.copy(x, y, requestedSize.width(), requestedSize.height());
-    }
-
     if (size) {
         *size = image.size();
     }
-    return roundedFrame(image);
+    return image;
 }
