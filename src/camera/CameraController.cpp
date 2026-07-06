@@ -1,7 +1,11 @@
 #include "CameraController.h"
 
 #include <QDebug>
+#include <QDir>
+#include <QFileInfo>
+#include <QMetaObject>
 #include <QMutexLocker>
+#include <QSaveFile>
 #include <QUrl>
 #include <QUrlQuery>
 
@@ -83,13 +87,18 @@ bool CameraController::openSlot(int slotIndex, const QVariant &config)
             snapshot = QImage();
         }
         slot.snapshotRevisions.fill(0);
+        slot.frameChangePending = false;
         ++slot.revision;
     }
 
     worker->moveToThread(thread);
 
     connect(thread, &QThread::started, worker, &CameraStreamWorker::process);
-    connect(worker, &CameraStreamWorker::frameReady, this, &CameraController::handleFrameReady);
+    connect(worker,
+            &CameraStreamWorker::frameReady,
+            this,
+            &CameraController::handleFrameReady,
+            Qt::DirectConnection);
     connect(worker, &CameraStreamWorker::statusChanged, this,
             [this](int changedSlot, const QString &status, const QString &detail) {
                 const QString line = QStringLiteral("Slot %1 status=%2 detail=%3")
@@ -165,6 +174,52 @@ bool CameraController::hasFrame(int slotIndex) const
     return !slot.frame.isNull();
 }
 
+bool CameraController::saveTextFile(const QUrl &fileUrl, const QString &content)
+{
+    if (!fileUrl.isValid() || !fileUrl.isLocalFile()) {
+        emit logMessage(QStringLiteral("ERROR"), QStringLiteral("Invalid export file path."));
+        return false;
+    }
+
+    QString path = fileUrl.toLocalFile();
+    if (path.isEmpty()) {
+        emit logMessage(QStringLiteral("ERROR"), QStringLiteral("Export file path is empty."));
+        return false;
+    }
+
+    if (QFileInfo(path).suffix().isEmpty()) {
+        path += QStringLiteral(".txt");
+    }
+
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        emit logMessage(QStringLiteral("ERROR"),
+                        QStringLiteral("Failed to open export file: %1")
+                            .arg(QDir::toNativeSeparators(path)));
+        return false;
+    }
+
+    const QByteArray data = content.toUtf8();
+    if (file.write(data) != data.size()) {
+        emit logMessage(QStringLiteral("ERROR"),
+                        QStringLiteral("Failed to write export file: %1")
+                            .arg(QDir::toNativeSeparators(path)));
+        return false;
+    }
+
+    if (!file.commit()) {
+        emit logMessage(QStringLiteral("ERROR"),
+                        QStringLiteral("Failed to save export file: %1")
+                            .arg(QDir::toNativeSeparators(path)));
+        return false;
+    }
+
+    emit logMessage(QStringLiteral("SYSTEM"),
+                    QStringLiteral("Log exported to %1.")
+                        .arg(QDir::toNativeSeparators(path)));
+    return true;
+}
+
 QImage CameraController::frameForSlot(int slotIndex, QSize *size) const
 {
     if (!isValidSlot(slotIndex)) {
@@ -207,18 +262,41 @@ void CameraController::handleFrameReady(int slotIndex, const QImage &image)
 
     SlotState &slot = m_slots[slotIndex];
     int revision = 0;
+    bool shouldNotify = false;
     {
         QMutexLocker locker(&slot.mutex);
         slot.frame = image;
         revision = ++slot.revision;
+        if (!slot.frameChangePending) {
+            slot.frameChangePending = true;
+            shouldNotify = true;
+        }
     }
-    slot.status = QStringLiteral("online");
     if (revision == 1 || revision % 50 == 0) {
         qInfo() << "CameraController::handleFrameReady slot =" << slotIndex
                 << "revision =" << revision
                 << "size =" << image.size();
     }
-    emit frameChanged(slotIndex, revision);
+    if (!shouldNotify) {
+        return;
+    }
+
+    QMetaObject::invokeMethod(this, [this, slotIndex]() {
+        if (!isValidSlot(slotIndex)) {
+            return;
+        }
+
+        SlotState &slot = m_slots[slotIndex];
+        int latestRevision = 0;
+        {
+            QMutexLocker locker(&slot.mutex);
+            latestRevision = slot.revision;
+            slot.frameChangePending = false;
+        }
+
+        slot.status = QStringLiteral("online");
+        emit frameChanged(slotIndex, latestRevision);
+    }, Qt::QueuedConnection);
 }
 
 void CameraController::handleWorkerFinished(int slotIndex)
@@ -310,6 +388,7 @@ void CameraController::stopSlot(int slotIndex, bool emitClosed)
             snapshot = QImage();
         }
         slot.snapshotRevisions.fill(0);
+        slot.frameChangePending = false;
         ++slot.revision;
     }
 

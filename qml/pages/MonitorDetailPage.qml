@@ -1,5 +1,6 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
+import QtQuick.Dialogs
 import "../components"
 
 Item {
@@ -109,12 +110,82 @@ Item {
         return "#F8F8F8"
     }
 
+    function logTypeColor(type) {
+        if (type === "ERROR") {
+            return "#D9534F"
+        }
+        if (type === "AI") {
+            return "#A65F18"
+        }
+        if (type === "CAMERA") {
+            return "#2563EB"
+        }
+        return "#6F6761"
+    }
+
+    function exportTimestampText() {
+        var now = new Date()
+        return now.getFullYear() + "-" +
+               ("0" + (now.getMonth() + 1)).slice(-2) + "-" +
+               ("0" + now.getDate()).slice(-2) + " " +
+               ("0" + now.getHours()).slice(-2) + ":" +
+               ("0" + now.getMinutes()).slice(-2) + ":" +
+               ("0" + now.getSeconds()).slice(-2)
+    }
+
+    function exportDeviceInfoLine() {
+        var parts = []
+        for (var i = 0; i < root.deviceInfo.length; ++i) {
+            parts.push(root.deviceInfo[i].label + "=" + root.deviceInfo[i].value)
+        }
+        return "设备信息：" + parts.join("; ")
+    }
+
+    function exportLogContent() {
+        var lines = [
+            root.exportDeviceInfoLine(),
+            "导出时间：" + root.exportTimestampText(),
+            "",
+            "时间\t等级\t内容"
+        ]
+
+        if (root.logModel) {
+            for (var i = root.logModel.count - 1; i >= 0; --i) {
+                var item = root.logModel.get(i)
+                lines.push("[" + item.timeText + "]\t" + item.typeText + "\t" + item.messageText)
+            }
+        }
+
+        return lines.join("\n") + "\n"
+    }
+
+    function exportLogs(fileUrl) {
+        if (root.controller) {
+            root.controller.saveTextFile(fileUrl, root.exportLogContent())
+        }
+    }
+
+    function clearLogs() {
+        if (root.logModel) {
+            root.logModel.clear()
+        }
+    }
+
     Timer {
         interval: 1000
         running: true
         repeat: true
         triggeredOnStart: true
         onTriggered: root.updateCurrentTimeText()
+    }
+
+    FileDialog {
+        id: exportLogDialog
+        title: "导出作业检测日志"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "txt"
+        nameFilters: [ "Text files (*.txt)", "All files (*)" ]
+        onAccepted: root.exportLogs(selectedFile)
     }
 
     Rectangle {
@@ -412,18 +483,44 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 18
 
-                Text {
-                    text: "导出记录"
-                    color: "#A65F18"
-                    font.pixelSize: 10
-                    font.weight: Font.Bold
+                Item {
+                    width: exportLogLabel.implicitWidth
+                    height: bottomHeader.height
+
+                    Text {
+                        id: exportLogLabel
+                        anchors.centerIn: parent
+                        text: "导出记录"
+                        color: "#A65F18"
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: exportLogDialog.open()
+                    }
                 }
 
-                Text {
-                    text: "清空"
-                    color: "#A65F18"
-                    font.pixelSize: 10
-                    font.weight: Font.Bold
+                Item {
+                    width: clearLogLabel.implicitWidth
+                    height: bottomHeader.height
+
+                    Text {
+                        id: clearLogLabel
+                        anchors.centerIn: parent
+                        text: "清空"
+                        color: "#A65F18"
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.clearLogs()
+                    }
                 }
             }
         }
@@ -453,8 +550,8 @@ Item {
 
                 Text {
                     width: Math.max(70, Math.min(88, parent.width * 0.13))
-                    text: typeText === "CAMERA" ? "AI" : typeText
-                    color: typeText === "ERROR" ? "#D9534F" : "#A65F18"
+                    text: typeText
+                    color: root.logTypeColor(typeText)
                     font.family: "Consolas"
                     font.pixelSize: Math.max(10, Math.min(11, parent.height * 0.62))
                     font.weight: Font.Bold

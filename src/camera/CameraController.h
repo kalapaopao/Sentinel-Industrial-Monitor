@@ -7,6 +7,7 @@
 #include <QMutex>
 #include <QObject>
 #include <QThread>
+#include <QUrl>
 #include <QVariant>
 #include <QVariantMap>
 
@@ -27,6 +28,7 @@ public:
     Q_INVOKABLE QString snapshotSource(int slotIndex, int checkpointIndex, int revision) const;
     Q_INVOKABLE int captureSnapshot(int slotIndex, int checkpointIndex);
     Q_INVOKABLE bool hasFrame(int slotIndex) const;
+    Q_INVOKABLE bool saveTextFile(const QUrl &fileUrl, const QString &content);
 
     QImage frameForSlot(int slotIndex, QSize *size = nullptr) const;
     QImage snapshotForSlot(int slotIndex, int checkpointIndex, QSize *size = nullptr) const;
@@ -51,6 +53,7 @@ private:
         std::array<int, 8> snapshotRevisions{};
         mutable QMutex mutex;
         int revision = 0;
+        bool frameChangePending = false;
         bool closing = false;
         QString cameraName;
         QString url;
