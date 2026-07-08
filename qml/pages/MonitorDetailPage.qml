@@ -18,6 +18,8 @@ Item {
     property bool showDetectionOverlays: false
     property string bottomPanelMode: "log"
     property string currentTimeText: ""
+    property bool detectionPaused: false
+    property bool emergencyStopped: false
 
     property string stationName: "组装线 A"
     property string operatorName: "张三"
@@ -25,10 +27,10 @@ Item {
     property string stationState: "运行"
     property real yieldRate: 98.28
     property var productionStats: [
-        { label: "累计检测", value: "1,284", color: "#1F2933", bg: "#F6F6F7" },
-        { label: "合格数量", value: "1,262", color: "#16A34A", bg: "#ECFDF3" },
-        { label: "不合格数量", value: "22", color: "#D92D20", bg: "#FEF3F2" },
-        { label: "平均 CT", value: "8.4s", color: "#F59E0B", bg: "#FFF7E6" }
+        { label: "累计检测", value: "1,284", color: "#F3F4F6", bg: "#0B0F14" },
+        { label: "合格数量", value: "1,262", color: "#22C55E", bg: "#102019" },
+        { label: "不合格数量", value: "22", color: "#EF4444", bg: "#261417" },
+        { label: "平均 CT", value: "8.4s", color: "#FF8A2A", bg: "#241B13" }
     ]
     property var sopSteps: [
         { no: "01", name: "放置工件", result: "PASS", cost: "0.8s" },
@@ -44,35 +46,50 @@ Item {
         { label: "Nano 同步", value: "READY" }
     ]
 
-    property real pageMargin: Math.max(18, Math.min(34, width * 0.018))
-    property real headerHeight: Math.max(66, Math.min(78, height * 0.085))
-    property real gap: Math.max(10, Math.min(18, width * 0.012))
-    property real rightWidth: Math.max(560, Math.min(680, width * 0.36))
-    property real videoAspectRatio: 16 / 10
-    property real contentTop: headerHeight + gap
+    readonly property color colorIndustrialBg: "#101418"
+    readonly property color colorCardBg: "#1B2027"
+    readonly property color colorCardAlt: "#242A33"
+    readonly property color colorTerminalBg: "#0B0F14"
+    readonly property color colorBorder: "#2D3238"
+    readonly property color colorBorderSoft: "#343A42"
+    readonly property color colorBrandOrange: "#FF8A2A"
+    readonly property color colorPassGreen: "#22C55E"
+    readonly property color colorNgRed: "#EF4444"
+    readonly property color colorWaitGray: "#6B7280"
+    readonly property color colorTextMain: "#F3F4F6"
+    readonly property color colorTextMuted: "#9CA3AF"
+    readonly property string monoFont: "Consolas"
+
+    property real pageMargin: Math.max(16, Math.min(24, width * 0.018))
+    property real headerHeight: Math.max(72, Math.min(84, height * 0.09))
+    property real gap: Math.max(12, Math.min(18, width * 0.012))
+    property real rightWidth: Math.max(318, Math.min(380, width * 0.27))
+    property real contentTop: pageMargin + headerHeight + gap
     property real contentBottom: height - pageMargin
     property real contentHeight: Math.max(0, contentBottom - contentTop)
-    property real logHeight: Math.max(150, Math.min(230, contentHeight * 0.3))
-    property real maxLeftWidth: Math.max(520, width - pageMargin * 2 - gap - rightWidth)
-    property real maxVideoHeight: Math.max(240, contentHeight - logHeight - gap)
-    property real leftWidth: Math.max(520, Math.min(maxLeftWidth, maxVideoHeight * videoAspectRatio))
-    property real videoHeight: Math.max(240, Math.min(maxVideoHeight, leftWidth / videoAspectRatio))
-    property real layoutWidth: leftWidth + gap + rightWidth
-    property real layoutX: Math.max(pageMargin, (width - layoutWidth) / 2)
-    property real rightAvailableHeight: Math.max(0, contentHeight - gap * 2)
-    property real productionPanelHeight: Math.max(188, Math.min(250, rightAvailableHeight * 0.32))
-    property real sopPanelHeight: Math.max(240, Math.min(330, rightAvailableHeight * 0.44))
-    property real devicePanelHeight: Math.max(118, rightAvailableHeight - productionPanelHeight - sopPanelHeight)
+    property real logHeight: Math.max(168, Math.min(228, contentHeight * 0.29))
+    property real leftWidth: Math.max(620, width - pageMargin * 2 - gap - rightWidth)
+    property real videoHeight: Math.max(300, contentHeight - logHeight - gap)
+    property real rightAvailableHeight: contentHeight
+    property real productionPanelHeight: Math.max(188, Math.min(220, rightAvailableHeight * 0.31))
+    property real sopPanelHeight: Math.max(230, Math.min(310, rightAvailableHeight * 0.43))
+    property real devicePanelHeight: Math.max(132, rightAvailableHeight - productionPanelHeight - sopPanelHeight - gap * 2)
     property real sopNoColumnRatio: 0.12
     property real sopStepColumnRatio: 0.48
-    property real sopResultColumnRatio: 0.22
-    property real sopCostColumnRatio: 0.18
-    property real sopScrollBarWidth: 18
+    property real sopResultColumnRatio: 0.24
+    property real sopCostColumnRatio: 0.16
+    property real sopScrollBarWidth: 14
 
     signal backRequested()
     signal releaseRequested(int slotIndex)
     signal addCameraRequested(int slotIndex)
     signal mqttTestRequested(string message)
+
+    onStatusChanged: {
+        if (root.status === "empty" || root.status === "connecting" || root.status === "error") {
+            root.detectionPaused = false
+        }
+    }
 
     function updateCurrentTimeText() {
         var now = new Date()
@@ -81,56 +98,101 @@ Item {
                                ("0" + now.getSeconds()).slice(-2)
     }
 
-    function statusText() {
-        if (root.status === "online") {
-            return "在线"
+    function visualState() {
+        if (root.emergencyStopped || root.status === "error") {
+            return "error"
         }
         if (root.status === "connecting") {
-            return "连接中"
+            return "running"
         }
-        if (root.status === "error") {
-            return "异常"
+        if (root.connected || root.status === "online") {
+            return root.detectionPaused ? "ready" : "running"
         }
-        return root.status
+        return root.status === "ready" ? "ready" : "empty"
+    }
+
+    function statusText() {
+        var state = root.visualState()
+        if (state === "running") {
+            return "running / 监测中"
+        }
+        if (state === "ready") {
+            return "ready / 待机中"
+        }
+        if (state === "error") {
+            return root.emergencyStopped ? "error / 急停" : "error / 异常"
+        }
+        return "empty / 未就绪"
+    }
+
+    function stateColor() {
+        var state = root.visualState()
+        if (state === "running") {
+            return root.colorBrandOrange
+        }
+        if (state === "ready") {
+            return root.colorPassGreen
+        }
+        if (state === "error") {
+            return root.colorNgRed
+        }
+        return root.colorWaitGray
+    }
+
+    function stateBackground() {
+        var state = root.visualState()
+        if (state === "running") {
+            return "#332217"
+        }
+        if (state === "ready") {
+            return "#13251A"
+        }
+        if (state === "error") {
+            return "#2A1518"
+        }
+        return "#20252C"
     }
 
     function resultColor(result) {
         if (result === "PASS") {
-            return "#16A34A"
+            return root.colorPassGreen
         }
-        if (result === "NG") {
-            return "#D92D20"
+        if (result === "NG" || result === "ERROR") {
+            return root.colorNgRed
         }
         if (result === "RUNNING") {
-            return "#F59E0B"
+            return root.colorBrandOrange
         }
-        return "#A8A1A0"
+        return root.colorWaitGray
     }
 
     function resultBackground(result) {
         if (result === "PASS") {
-            return "#F0FDF4"
+            return "#13251A"
         }
-        if (result === "NG") {
-            return "#FEF3F2"
+        if (result === "NG" || result === "ERROR") {
+            return "#2A1518"
         }
         if (result === "RUNNING") {
-            return "#FFF7ED"
+            return "#332217"
         }
-        return "#F8F8F8"
+        return "#20252C"
     }
 
     function logTypeColor(type) {
         if (type === "ERROR") {
-            return "#D9534F"
+            return root.colorNgRed
         }
         if (type === "AI") {
-            return "#A65F18"
+            return root.colorBrandOrange
         }
         if (type === "CAMERA") {
-            return "#2563EB"
+            return "#60A5FA"
         }
-        return "#6F6761"
+        if (type === "MQTT") {
+            return "#A78BFA"
+        }
+        return root.colorPassGreen
     }
 
     function exportTimestampText() {
@@ -169,6 +231,20 @@ Item {
         return lines.join("\n") + "\n"
     }
 
+    function addUiLog(typeText, messageText) {
+        if (!root.logModel) {
+            return
+        }
+        root.logModel.insert(0, {
+            "timeText": root.currentTimeText.length > 0 ? root.currentTimeText : "00:00:00",
+            "typeText": typeText,
+            "messageText": messageText
+        })
+        while (root.logModel.count > 120) {
+            root.logModel.remove(root.logModel.count - 1)
+        }
+    }
+
     function exportLogs() {
         if (root.controller) {
             root.controller.exportTextFileWithDialog(root.exportLogContent())
@@ -179,6 +255,20 @@ Item {
         if (root.logModel) {
             root.logModel.clear()
         }
+    }
+
+    function toggleDetection() {
+        if (!root.connected && root.status !== "online") {
+            return
+        }
+        root.detectionPaused = !root.detectionPaused
+        root.addUiLog("SYSTEM", root.detectionPaused ? "用户人工暂停检测流。" : "检测流已恢复，继续执行 SOP。")
+    }
+
+    function toggleEmergency() {
+        root.emergencyStopped = !root.emergencyStopped
+        root.addUiLog(root.emergencyStopped ? "ERROR" : "SYSTEM",
+                      root.emergencyStopped ? "急停触发：通道进入安全锁定状态。" : "急停恢复：通道等待人工确认。")
     }
 
     function submitMqttTest() {
@@ -199,41 +289,54 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: "#F9F9F9"
+        color: root.colorIndustrialBg
     }
 
     Rectangle {
         id: header
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
+        x: root.pageMargin
+        y: root.pageMargin
+        width: parent.width - root.pageMargin * 2
         height: root.headerHeight
-        color: "#FFFFFF"
-        border.color: "#10D9C3AD"
+        radius: 14
+        color: root.colorCardBg
+        border.color: root.colorBorder
+        clip: true
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: 2
+            color: root.colorBrandOrange
+        }
 
         AppButton {
             id: backButton
             anchors.left: parent.left
-            anchors.leftMargin: root.pageMargin
+            anchors.leftMargin: 16
             anchors.verticalCenter: parent.verticalCenter
             visible: root.showBackButton
-            width: root.showBackButton ? Math.max(92, Math.min(112, root.width * 0.07)) : 0
-            height: Math.max(36, Math.min(42, root.headerHeight * 0.56))
+            width: root.showBackButton ? 96 : 0
+            height: 36
             text: "返回概览"
-            normalColor: "#FFFFFF"
-            hoverColor: "#F7F4F1"
-            textColor: "#544433"
-            borderColor: "#00FFFFFF"
+            fontPixelSize: 12
+            fontFamily: root.monoFont
+            normalColor: "#20252C"
+            hoverColor: "#242A33"
+            pressedColor: "#151A20"
+            textColor: root.colorTextMuted
+            borderColor: root.colorBorderSoft
             onClicked: root.backRequested()
         }
 
         Column {
             anchors.left: root.showBackButton ? backButton.right : parent.left
-            anchors.leftMargin: root.showBackButton ? Math.max(22, root.gap) : root.pageMargin
-            anchors.right: headerKpis.left
-            anchors.rightMargin: Math.max(16, root.gap)
+            anchors.leftMargin: root.showBackButton ? 16 : 18
+            anchors.right: topActions.left
+            anchors.rightMargin: 18
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 3
+            spacing: 7
 
             Row {
                 width: parent.width
@@ -241,121 +344,208 @@ Item {
 
                 Text {
                     text: root.title
-                    color: "#1B1B1B"
-                    font.pixelSize: Math.max(18, Math.min(21, root.headerHeight * 0.29))
+                    color: root.colorTextMain
+                    font.family: root.monoFont
+                    font.pixelSize: Math.max(18, Math.min(22, root.headerHeight * 0.28))
                     font.weight: Font.Black
-                    width: Math.min(360, parent.width)
+                    width: Math.min(330, parent.width)
                     elide: Text.ElideRight
                 }
-            }
 
-            Row {
-                width: parent.width
-                spacing: 12
+                Rectangle {
+                    height: 24
+                    width: statusValue.implicitWidth + 32
+                    radius: 12
+                    color: root.stateBackground()
+                    border.color: root.stateColor()
+                    border.width: 1
 
-                Text {
-                    width: Math.min(360, parent.width)
-                    text: "工位 " + root.stationName + " / 作业员 " + root.operatorName + " / 模式 " + root.workMode
-                    color: "#80544433"
-                    font.pixelSize: 10
-                    font.weight: Font.Bold
-                    elide: Text.ElideRight
-                }
-            }
-        }
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 7
 
-        Row {
-            id: headerKpis
-            anchors.right: releaseButton.left
-            anchors.rightMargin: Math.max(16, root.gap)
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 10
+                        Rectangle {
+                            width: 7
+                            height: 7
+                            radius: 4
+                            color: root.stateColor()
+                        }
 
-            Rectangle {
-                width: statusLabel.implicitWidth + statusValue.implicitWidth + 26
-                height: 28
-                radius: 14
-                color: root.status === "online" ? "#DCFCE7" : (root.status === "error" ? "#FDE2DD" : "#F5E9DF")
-
-                Row {
-                    anchors.centerIn: parent
-                    spacing: 6
-
-                    Text {
-                        id: statusLabel
-                        text: "状态"
-                        color: "#9A928D"
-                        font.pixelSize: 10
-                        font.weight: Font.Medium
+                        Text {
+                            id: statusValue
+                            text: root.statusText()
+                            color: root.stateColor()
+                            font.family: root.monoFont
+                            font.pixelSize: 11
+                            font.weight: Font.Bold
+                        }
                     }
+                }
+
+                Rectangle {
+                    height: 24
+                    width: yieldValueHeader.implicitWidth + 30
+                    radius: 12
+                    color: root.yieldRate >= 98 ? "#13251A" : "#332217"
+                    border.color: root.yieldRate >= 98 ? root.colorPassGreen : root.colorBrandOrange
+                    border.width: 1
 
                     Text {
-                        id: statusValue
-                        text: root.statusText()
-                        color: root.status === "online" ? "#15803D" : (root.status === "error" ? "#BA1A1A" : "#954A00")
+                        id: yieldValueHeader
+                        anchors.centerIn: parent
+                        text: "良率 " + root.yieldRate.toFixed(2) + "%"
+                        color: root.yieldRate >= 98 ? root.colorPassGreen : root.colorBrandOrange
+                        font.family: root.monoFont
                         font.pixelSize: 11
                         font.weight: Font.Bold
                     }
                 }
             }
 
-            Rectangle {
-                width: yieldLabelHeader.implicitWidth + yieldValueHeader.implicitWidth + 26
-                height: 28
-                radius: 14
-                color: "#FFF7E6"
-
-                Row {
-                    anchors.centerIn: parent
-                    spacing: 6
-
-                    Text {
-                        id: yieldLabelHeader
-                        text: "良率"
-                        color: "#9A928D"
-                        font.pixelSize: 10
-                        font.weight: Font.Medium
-                    }
-
-                    Text {
-                        id: yieldValueHeader
-                        text: root.yieldRate.toFixed(2) + "%"
-                        color: "#F59E0B"
-                        font.pixelSize: 12
-                        font.weight: Font.Bold
-                    }
-                }
+            Text {
+                width: parent.width
+                text: "工位 " + root.stationName + " / 作业员 " + root.operatorName + " / 模式 " + root.workMode
+                color: root.colorTextMuted
+                font.pixelSize: 11
+                font.weight: Font.Medium
+                elide: Text.ElideRight
             }
         }
 
-        AppButton {
-            id: releaseButton
+        Row {
+            id: topActions
             anchors.right: parent.right
-            anchors.rightMargin: root.pageMargin
+            anchors.rightMargin: 18
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(104, Math.min(120, root.width * 0.075))
-            height: Math.max(36, Math.min(42, root.headerHeight * 0.56))
-            text: "释放通道"
-            normalColor: "#FFF4F1"
-            hoverColor: "#FFE8E1"
-            textColor: "#C64E3A"
-            borderColor: "#F1D4CB"
-            onClicked: root.releaseRequested(root.slotIndex)
+            spacing: 10
+
+            AppButton {
+                width: 126
+                height: 38
+                radius: 8
+                text: root.connected ? "切换摄像头" : "添加摄像头"
+                fontFamily: root.monoFont
+                fontPixelSize: 12
+                primary: true
+                normalColor: "#20252C"
+                hoverColor: "#242A33"
+                pressedColor: "#151A20"
+                textColor: root.colorTextMain
+                borderColor: root.colorBrandOrange
+                enabled: !root.emergencyStopped
+                onClicked: root.addCameraRequested(root.slotIndex)
+            }
+
+            AppButton {
+                width: 126
+                height: 38
+                radius: 8
+                text: root.detectionPaused ? "开始检测" : "暂停检测"
+                fontFamily: root.monoFont
+                fontPixelSize: 12
+                primary: true
+                normalColor: root.detectionPaused ? "#13251A" : "#332217"
+                hoverColor: root.detectionPaused ? "#183220" : "#3D2819"
+                pressedColor: "#151A20"
+                textColor: root.detectionPaused ? root.colorPassGreen : root.colorBrandOrange
+                borderColor: root.detectionPaused ? root.colorPassGreen : root.colorBrandOrange
+                enabled: (root.connected || root.status === "online") && !root.emergencyStopped
+                onClicked: root.toggleDetection()
+            }
+
+            Rectangle {
+                id: releaseStopGroup
+                width: 188
+                height: 38
+                radius: 8
+                color: root.colorCardAlt
+                border.color: root.colorBorderSoft
+                clip: true
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: 100
+                    color: releaseMouse.pressed ? "#151A20" : (releaseMouse.containsMouse ? "#29303A" : "#00000000")
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "释放通道"
+                        color: (root.connected || root.status !== "empty") && !root.emergencyStopped ? root.colorTextMuted : root.colorWaitGray
+                        font.family: root.monoFont
+                        font.pixelSize: 11
+                        font.weight: Font.Bold
+                    }
+
+                    MouseArea {
+                        id: releaseMouse
+                        anchors.fill: parent
+                        enabled: (root.connected || root.status !== "empty") && !root.emergencyStopped
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.detectionPaused = false
+                            root.releaseRequested(root.slotIndex)
+                        }
+                    }
+                }
+
+                Rectangle {
+                    x: 100
+                    y: 7
+                    width: 1
+                    height: parent.height - 14
+                    color: root.colorBorderSoft
+                }
+
+                Rectangle {
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: 87
+                    color: root.emergencyStopped ? root.colorPassGreen : root.colorNgRed
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: root.emergencyStopped ? "恢复" : "急停"
+                        color: root.emergencyStopped ? "#06130A" : "#FFFFFF"
+                        font.family: root.monoFont
+                        font.pixelSize: 12
+                        font.weight: Font.Black
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.toggleEmergency()
+                    }
+                }
+            }
         }
     }
 
     Rectangle {
         id: videoPanel
-        x: root.layoutX
+        x: root.pageMargin
         y: root.contentTop
         width: root.leftWidth
         height: root.videoHeight
-        radius: Math.max(18, Math.min(26, width * 0.018))
-        color: "#111111"
+        radius: 16
+        color: root.colorCardBg
+        border.color: root.colorBorder
         clip: true
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 1
+            radius: 15
+            color: root.connected ? "#05070A" : "#24282D"
+        }
 
         Image {
             anchors.fill: parent
+            anchors.margins: 1
             source: root.connected && root.controller ? root.controller.frameSource(root.slotIndex, root.revision) : ""
             cache: false
             asynchronous: false
@@ -364,59 +554,97 @@ Item {
         }
 
         Rectangle {
-            anchors.fill: parent
-            radius: parent.radius
-            color: root.connected ? "#00000000" : "#1A1A1A"
-        }
-
-        Text {
-            anchors.centerIn: parent
-            text: root.connected ? "" : "当前工位没有可用画面"
-            color: "#BFC2CA"
-            font.pixelSize: Math.max(15, Math.min(20, root.videoHeight * 0.04))
-            font.weight: Font.Medium
-            visible: !root.connected
-        }
-
-        Rectangle {
             anchors.left: parent.left
             anchors.top: parent.top
-            anchors.leftMargin: Math.max(16, parent.width * 0.015)
-            anchors.topMargin: Math.max(14, parent.height * 0.025)
-            width: Math.max(176, Math.min(252, parent.width * 0.24))
-            height: Math.max(58, Math.min(72, parent.height * 0.16))
-            radius: 14
-            color: "#CC15171B"
+            anchors.leftMargin: 16
+            anchors.topMargin: 16
+            width: Math.max(176, Math.min(260, parent.width * 0.28))
+            height: 62
+            radius: 10
+            color: "#CC0B0F14"
+            border.color: "#2F363F"
             clip: true
 
             Text {
                 anchors.left: parent.left
-                anchors.leftMargin: 16
+                anchors.leftMargin: 14
                 anchors.top: parent.top
-                anchors.topMargin: Math.max(8, parent.height * 0.15)
+                anchors.topMargin: 10
                 text: "CAM_" + ("0" + (root.slotIndex + 1)).slice(-2)
-                color: "#FFFFFF"
-                font.pixelSize: Math.max(12, Math.min(14, parent.height * 0.24))
+                color: root.colorTextMain
+                font.family: root.monoFont
+                font.pixelSize: 13
                 font.weight: Font.Bold
             }
 
             Text {
                 anchors.left: parent.left
-                anchors.leftMargin: 16
+                anchors.leftMargin: 14
                 anchors.right: parent.right
-                anchors.rightMargin: 16
+                anchors.rightMargin: 14
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: Math.max(8, parent.height * 0.15)
-                text: root.connected ? "实时检测 / SOP 流程识别中" : "等待摄像头画面"
-                color: "#C9CAD0"
-                font.pixelSize: Math.max(10, Math.min(12, parent.height * 0.2))
+                anchors.bottomMargin: 10
+                text: root.connected ? "实时画面 / SOP 检测中" : "等待摄像头画面"
+                color: root.colorTextMuted
+                font.pixelSize: 11
                 elide: Text.ElideRight
+            }
+        }
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 2
+            y: Math.max(74, parent.height * 0.52)
+            visible: root.connected && !root.detectionPaused && !root.emergencyStopped
+            color: root.colorBrandOrange
+            opacity: 0.65
+        }
+
+        Column {
+            anchors.centerIn: parent
+            width: parent.width - 80
+            spacing: 12
+            visible: !root.connected
+
+            Text {
+                width: parent.width
+                text: "当前工位没有可用画面"
+                color: root.colorTextMuted
+                font.pixelSize: Math.max(15, Math.min(20, root.videoHeight * 0.04))
+                font.weight: Font.Bold
+                horizontalAlignment: Text.AlignHCenter
+            }
+
+            AppButton {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 118
+                height: 34
+                radius: 8
+                text: "添加摄像头"
+                fontFamily: root.monoFont
+                fontPixelSize: 11
+                normalColor: "#20252C"
+                hoverColor: "#242A33"
+                pressedColor: "#151A20"
+                textColor: root.colorBrandOrange
+                borderColor: "#4B3628"
+                enabled: !root.emergencyStopped
+                onClicked: root.addCameraRequested(root.slotIndex)
+            }
+
+            Text {
+                width: parent.width
+                text: "也可以双击画面区域配置 RTSP 通道"
+                color: root.colorWaitGray
+                font.pixelSize: 11
+                horizontalAlignment: Text.AlignHCenter
             }
         }
 
         MouseArea {
             anchors.fill: parent
-            enabled: !root.connected
+            enabled: !root.connected && !root.emergencyStopped
             cursorShape: Qt.PointingHandCursor
             onDoubleClicked: root.addCameraRequested(root.slotIndex)
         }
@@ -424,26 +652,28 @@ Item {
 
     Rectangle {
         id: logPanel
-        x: root.layoutX
+        x: root.pageMargin
         y: videoPanel.y + videoPanel.height + root.gap
         width: root.leftWidth
-        height: Math.max(0, root.contentBottom - y)
-        radius: 22
-        color: "#FFFFFF"
-        border.color: "#EEE8E3"
+        height: root.logHeight
+        radius: 14
+        color: root.colorCardBg
+        border.color: root.colorBorder
         clip: true
 
-        Item {
+        Rectangle {
             id: bottomHeader
-            x: Math.max(16, parent.width * 0.014)
-            y: Math.max(10, parent.height * 0.08)
-            width: parent.width - x * 2
-            height: 28
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: 42
+            color: "#151A20"
 
             Row {
                 anchors.left: parent.left
+                anchors.leftMargin: 16
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 22
+                spacing: 24
 
                 Repeater {
                     model: [
@@ -460,7 +690,8 @@ Item {
                             id: tabLabel
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.label
-                            color: root.bottomPanelMode === modelData.key ? "#1B1B1B" : "#8B837E"
+                            color: root.bottomPanelMode === modelData.key ? root.colorBrandOrange : root.colorTextMuted
+                            font.family: root.monoFont
                             font.pixelSize: 12
                             font.weight: root.bottomPanelMode === modelData.key ? Font.Bold : Font.Medium
                         }
@@ -470,8 +701,7 @@ Item {
                             anchors.right: parent.right
                             anchors.bottom: parent.bottom
                             height: 2
-                            radius: 1
-                            color: root.bottomPanelMode === modelData.key ? "#A65F18" : "#00000000"
+                            color: root.bottomPanelMode === modelData.key ? root.colorBrandOrange : "#00000000"
                         }
 
                         MouseArea {
@@ -485,22 +715,16 @@ Item {
 
             Row {
                 anchors.right: parent.right
+                anchors.rightMargin: 16
                 anchors.verticalCenter: parent.verticalCenter
                 visible: root.bottomPanelMode === "log"
-                spacing: 12
+                spacing: 16
 
-                Item {
-                    width: exportLogLabel.implicitWidth
-                    height: bottomHeader.height
-
-                    Text {
-                        id: exportLogLabel
-                        anchors.centerIn: parent
-                        text: "导出记录"
-                        color: "#A65F18"
-                        font.pixelSize: 10
-                        font.weight: Font.Bold
-                    }
+                Text {
+                    text: "导出日志"
+                    color: root.colorTextMuted
+                    font.pixelSize: 11
+                    font.weight: Font.Bold
 
                     MouseArea {
                         anchors.fill: parent
@@ -509,18 +733,11 @@ Item {
                     }
                 }
 
-                Item {
-                    width: clearLogLabel.implicitWidth
-                    height: bottomHeader.height
-
-                    Text {
-                        id: clearLogLabel
-                        anchors.centerIn: parent
-                        text: "清空"
-                        color: "#A65F18"
-                        font.pixelSize: 10
-                        font.weight: Font.Bold
-                    }
+                Text {
+                    text: "清空"
+                    color: root.colorNgRed
+                    font.pixelSize: 11
+                    font.weight: Font.Bold
 
                     MouseArea {
                         anchors.fill: parent
@@ -531,45 +748,55 @@ Item {
             }
         }
 
-        ListView {
+        Rectangle {
+            id: logSurface
             visible: root.bottomPanelMode === "log"
-            x: bottomHeader.x
-            y: bottomHeader.y + bottomHeader.height + Math.max(8, parent.height * 0.06)
-            width: parent.width - x * 2
-            height: Math.max(40, parent.height - y - 10)
+            x: 12
+            y: bottomHeader.height + 10
+            width: parent.width - 24
+            height: parent.height - y - 12
+            radius: 10
+            color: root.colorTerminalBg
+            border.color: "#202631"
             clip: true
-            spacing: Math.max(3, Math.min(5, parent.height * 0.03))
-            model: root.logModel
 
-            delegate: Row {
-                width: ListView.view.width
-                height: Math.max(17, Math.min(19, logPanel.height * 0.11))
-                spacing: Math.max(12, Math.min(20, logPanel.width * 0.014))
+            ListView {
+                anchors.fill: parent
+                anchors.margins: 12
+                clip: true
+                spacing: 5
+                model: root.logModel
 
-                Text {
-                    width: Math.max(76, Math.min(94, parent.width * 0.14))
-                    text: "[" + timeText + "]"
-                    color: "#A8A1A0"
-                    font.family: "Consolas"
-                    font.pixelSize: Math.max(10, Math.min(11, parent.height * 0.62))
-                }
+                delegate: Row {
+                    width: ListView.view.width
+                    height: 18
+                    spacing: 14
 
-                Text {
-                    width: Math.max(70, Math.min(88, parent.width * 0.13))
-                    text: typeText
-                    color: root.logTypeColor(typeText)
-                    font.family: "Consolas"
-                    font.pixelSize: Math.max(10, Math.min(11, parent.height * 0.62))
-                    font.weight: Font.Bold
-                }
+                    Text {
+                        width: 82
+                        text: "[" + timeText + "]"
+                        color: root.colorWaitGray
+                        font.family: root.monoFont
+                        font.pixelSize: 11
+                    }
 
-                Text {
-                    width: Math.max(80, parent.width - x - 12)
-                    text: messageText
-                    color: "#69625F"
-                    font.family: "Consolas"
-                    font.pixelSize: Math.max(10, Math.min(11, parent.height * 0.62))
-                    elide: Text.ElideRight
+                    Text {
+                        width: 74
+                        text: typeText
+                        color: root.logTypeColor(typeText)
+                        font.family: root.monoFont
+                        font.pixelSize: 11
+                        font.weight: Font.Bold
+                    }
+
+                    Text {
+                        width: Math.max(80, parent.width - 184)
+                        text: messageText
+                        color: root.colorTextMain
+                        font.family: root.monoFont
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                    }
                 }
             }
         }
@@ -577,10 +804,10 @@ Item {
         Flickable {
             id: checkpointFlickable
             visible: root.bottomPanelMode === "snapshots"
-            x: bottomHeader.x
-            y: bottomHeader.y + bottomHeader.height + Math.max(8, parent.height * 0.06)
-            width: parent.width - x * 2
-            height: Math.max(40, parent.height - y - 16)
+            x: 14
+            y: bottomHeader.height + 12
+            width: parent.width - 28
+            height: parent.height - y - 14
             contentWidth: checkpointRow.width
             contentHeight: height
             boundsBehavior: Flickable.StopAtBounds
@@ -595,11 +822,11 @@ Item {
                     model: root.checkpointModel
 
                     Rectangle {
-                        width: Math.max(178, Math.min(210, checkpointFlickable.width * 0.22))
+                        width: Math.max(176, Math.min(210, checkpointFlickable.width * 0.22))
                         height: checkpointFlickable.height
                         radius: 12
-                        color: snapshotReady ? "#FFFFFF" : "#F3F4F6"
-                        border.color: snapshotReady ? "#E7D8C8" : "#D1D5DB"
+                        color: root.colorCardAlt
+                        border.color: snapshotReady ? root.colorBrandOrange : root.colorBorderSoft
                         clip: true
 
                         Rectangle {
@@ -607,9 +834,9 @@ Item {
                             x: 8
                             y: 8
                             width: parent.width - 16
-                            height: Math.max(58, parent.height - 48)
-                            radius: 10
-                            color: snapshotReady ? "#111111" : "#E5E7EB"
+                            height: Math.max(64, parent.height - 50)
+                            radius: 9
+                            color: snapshotReady ? "#05070A" : root.colorTerminalBg
                             clip: true
 
                             Image {
@@ -627,8 +854,8 @@ Item {
                                 anchors.centerIn: parent
                                 width: parent.width - 16
                                 text: snapshotReady ? "" : "待检测"
-                                color: "#8B949E"
-                                font.pixelSize: 13
+                                color: root.colorWaitGray
+                                font.pixelSize: 12
                                 font.weight: Font.Bold
                                 horizontalAlignment: Text.AlignHCenter
                                 elide: Text.ElideRight
@@ -637,10 +864,10 @@ Item {
 
                         Text {
                             x: 8
-                            y: snapshotFrame.y + snapshotFrame.height + 7
+                            y: snapshotFrame.y + snapshotFrame.height + 8
                             width: parent.width - 16
                             text: "Slot " + slotNo + "：" + name
-                            color: snapshotReady ? "#38332F" : "#8B949E"
+                            color: snapshotReady ? root.colorTextMain : root.colorTextMuted
                             font.pixelSize: 11
                             font.weight: Font.Bold
                             horizontalAlignment: Text.AlignHCenter
@@ -658,13 +885,13 @@ Item {
         Rectangle {
             id: mqttPanel
             visible: root.bottomPanelMode === "mqtt"
-            x: bottomHeader.x
-            y: bottomHeader.y + bottomHeader.height + Math.max(8, parent.height * 0.06)
-            width: parent.width - x * 2
-            height: Math.max(90, parent.height - y - 16)
+            x: 14
+            y: bottomHeader.height + 12
+            width: parent.width - 28
+            height: parent.height - y - 14
             radius: 10
-            color: "#FFFFFF"
-            border.color: mqttTestInput.activeFocus ? "#B56A1F" : "#F1D4CB"
+            color: root.colorTerminalBg
+            border.color: mqttTestInput.activeFocus ? root.colorBrandOrange : "#202631"
             border.width: mqttTestInput.activeFocus ? 2 : 1
             clip: true
 
@@ -674,9 +901,10 @@ Item {
                 anchors.leftMargin: 14
                 anchors.rightMargin: 14
                 anchors.topMargin: 12
-                anchors.bottomMargin: 50
-                color: "#2B2B2F"
-                font.pixelSize: 13
+                anchors.bottomMargin: 48
+                color: root.colorTextMain
+                font.family: root.monoFont
+                font.pixelSize: 12
                 selectByMouse: true
                 wrapMode: TextEdit.Wrap
                 clip: true
@@ -686,7 +914,7 @@ Item {
                 anchors.left: mqttTestInput.left
                 anchors.top: mqttTestInput.top
                 text: "输入 MQTT 测试消息"
-                color: "#B8B0AA"
+                color: root.colorWaitGray
                 font.pixelSize: 12
                 visible: mqttTestInput.text.length === 0 && !mqttTestInput.activeFocus
             }
@@ -698,13 +926,15 @@ Item {
                 anchors.bottomMargin: 8
                 width: 74
                 height: 32
-                radius: 9
+                radius: 8
                 text: "发送"
-                normalColor: "#FFF4F1"
-                hoverColor: "#FFE8E1"
-                pressedColor: "#F9D9CF"
-                textColor: "#C64E3A"
-                borderColor: "#F1D4CB"
+                fontFamily: root.monoFont
+                fontPixelSize: 11
+                normalColor: "#332217"
+                hoverColor: "#3D2819"
+                pressedColor: "#151A20"
+                textColor: root.colorBrandOrange
+                borderColor: "#4B3628"
                 onClicked: root.submitMqttTest()
             }
         }
@@ -712,35 +942,36 @@ Item {
 
     Rectangle {
         id: productionPanel
-        x: root.layoutX + root.leftWidth + root.gap
+        x: root.pageMargin + root.leftWidth + root.gap
         y: root.contentTop
         width: root.rightWidth
         height: root.productionPanelHeight
-        radius: 24
-        color: "#FFFFFF"
-        border.color: "#EEE8E3"
+        radius: 14
+        color: root.colorCardBg
+        border.color: root.colorBorder
         clip: true
 
         Row {
             id: productionHeader
-            x: Math.max(18, parent.width * 0.065)
-            y: Math.max(14, parent.height * 0.07)
-            width: parent.width - x * 2
-            height: 24
+            x: 16
+            y: 15
+            width: parent.width - 32
+            height: 22
 
             Text {
-                width: parent.width * 0.64
+                width: parent.width * 0.58
                 text: "实时产量概览"
-                color: "#1B1B1B"
-                font.pixelSize: Math.max(16, Math.min(18, productionPanel.height * 0.09))
+                color: root.colorTextMain
+                font.pixelSize: 14
                 font.weight: Font.Black
                 elide: Text.ElideRight
             }
 
             Text {
-                width: parent.width * 0.36
+                width: parent.width * 0.42
                 text: "更新 " + root.currentTimeText
-                color: "#C3B9B2"
+                color: root.colorWaitGray
+                font.family: root.monoFont
                 font.pixelSize: 10
                 horizontalAlignment: Text.AlignRight
                 elide: Text.ElideRight
@@ -749,14 +980,14 @@ Item {
 
         Grid {
             id: statGrid
-            x: productionHeader.x
-            y: productionHeader.y + productionHeader.height + Math.max(10, productionPanel.height * 0.045)
-            width: parent.width - x * 2
-            height: Math.max(90, productionPanel.height - y - 42)
+            x: 16
+            y: productionHeader.y + productionHeader.height + 14
+            width: parent.width - 32
+            height: Math.max(92, parent.height - y - 42)
             columns: 2
             rows: 2
-            columnSpacing: Math.max(8, width * 0.04)
-            rowSpacing: Math.max(8, productionPanel.height * 0.04)
+            columnSpacing: 10
+            rowSpacing: 10
 
             Repeater {
                 model: root.productionStats
@@ -764,8 +995,11 @@ Item {
                 Rectangle {
                     width: (statGrid.width - statGrid.columnSpacing) / 2
                     height: (statGrid.height - statGrid.rowSpacing) / 2
-                    radius: 14
+                    radius: 10
                     color: modelData.bg
+                    border.color: modelData.color
+                    border.width: index === 0 ? 0 : 1
+                    opacity: 0.95
 
                     Column {
                         anchors.centerIn: parent
@@ -775,8 +1009,8 @@ Item {
                         Text {
                             width: parent.width
                             text: modelData.label
-                            color: "#B08D82"
-                            font.pixelSize: Math.max(10, Math.min(11, parent.parent.height * 0.18))
+                            color: root.colorTextMuted
+                            font.pixelSize: 10
                             font.weight: Font.Bold
                             horizontalAlignment: Text.AlignHCenter
                             elide: Text.ElideRight
@@ -786,7 +1020,8 @@ Item {
                             width: parent.width
                             text: modelData.value
                             color: modelData.color
-                            font.pixelSize: Math.max(22, Math.min(30, parent.parent.height * 0.42))
+                            font.family: root.monoFont
+                            font.pixelSize: Math.max(18, Math.min(24, parent.parent.height * 0.38))
                             font.weight: Font.Black
                             horizontalAlignment: Text.AlignHCenter
                             elide: Text.ElideRight
@@ -798,12 +1033,12 @@ Item {
 
         Text {
             id: yieldLabel
-            x: productionHeader.x
-            y: parent.height - 34
-            width: 90
+            x: 16
+            y: parent.height - 32
+            width: parent.width - 32
             text: "良率达成率"
-            color: "#1F2933"
-            font.pixelSize: 11
+            color: root.colorTextMuted
+            font.pixelSize: 10
             font.weight: Font.Bold
         }
 
@@ -811,25 +1046,26 @@ Item {
             anchors.right: yieldTrack.right
             y: yieldLabel.y
             text: root.yieldRate.toFixed(2) + "%"
-            color: "#F59E0B"
-            font.pixelSize: 11
+            color: root.yieldRate >= 98 ? root.colorPassGreen : root.colorBrandOrange
+            font.family: root.monoFont
+            font.pixelSize: 10
             font.weight: Font.Bold
         }
 
         Rectangle {
             id: yieldTrack
-            x: productionHeader.x
-            y: parent.height - 15
-            width: parent.width - x * 2
-            height: 7
-            radius: 4
-            color: "#F2EEE9"
+            x: 16
+            y: parent.height - 13
+            width: parent.width - 32
+            height: 6
+            radius: 3
+            color: root.colorTerminalBg
 
             Rectangle {
                 width: parent.width * Math.max(0, Math.min(1, root.yieldRate / 100))
                 height: parent.height
                 radius: parent.radius
-                color: "#F59E0B"
+                color: root.yieldRate >= 98 ? root.colorPassGreen : root.colorBrandOrange
             }
         }
     }
@@ -840,39 +1076,35 @@ Item {
         y: productionPanel.y + productionPanel.height + root.gap
         width: root.rightWidth
         height: root.sopPanelHeight
-        radius: 24
-        color: "#FFFFFF"
-        border.color: "#EEE8E3"
+        radius: 14
+        color: root.colorCardBg
+        border.color: root.colorBorder
         clip: true
 
-        Row {
-            id: sopHeader
-            x: Math.max(18, parent.width * 0.065)
-            y: Math.max(14, parent.height * 0.06)
-            width: parent.width - x * 2
-            height: 26
-
-            Text {
-                width: parent.width
-                text: "当前作业检测流（SOP）"
-                color: "#1B1B1B"
-                font.pixelSize: Math.max(16, Math.min(18, sopPanel.height * 0.065))
-                font.weight: Font.Black
-                elide: Text.ElideRight
-            }
+        Text {
+            id: sopTitle
+            x: 16
+            y: 15
+            width: parent.width - 32
+            text: "当前作业检测流（SOP）"
+            color: root.colorTextMain
+            font.pixelSize: 14
+            font.weight: Font.Black
+            elide: Text.ElideRight
         }
 
         Row {
             id: sopTableHeader
-            x: sopHeader.x
-            y: sopHeader.y + sopHeader.height + Math.max(10, sopPanel.height * 0.035)
-            width: parent.width - x * 2 - root.sopScrollBarWidth
-            height: 22
+            x: 16
+            y: sopTitle.y + sopTitle.height + 15
+            width: parent.width - 32 - root.sopScrollBarWidth
+            height: 20
 
             Text {
                 width: parent.width * root.sopNoColumnRatio
                 text: "NO."
-                color: "#A8A1A0"
+                color: root.colorWaitGray
+                font.family: root.monoFont
                 font.pixelSize: 10
                 font.weight: Font.Bold
             }
@@ -880,7 +1112,7 @@ Item {
             Text {
                 width: parent.width * root.sopStepColumnRatio
                 text: "检测步骤"
-                color: "#A8A1A0"
+                color: root.colorWaitGray
                 font.pixelSize: 10
                 font.weight: Font.Bold
             }
@@ -888,7 +1120,7 @@ Item {
             Text {
                 width: parent.width * root.sopResultColumnRatio
                 text: "结果"
-                color: "#A8A1A0"
+                color: root.colorWaitGray
                 font.pixelSize: 10
                 font.weight: Font.Bold
                 horizontalAlignment: Text.AlignHCenter
@@ -897,7 +1129,7 @@ Item {
             Text {
                 width: parent.width * root.sopCostColumnRatio
                 text: "用时"
-                color: "#A8A1A0"
+                color: root.colorWaitGray
                 font.pixelSize: 10
                 font.weight: Font.Bold
                 horizontalAlignment: Text.AlignRight
@@ -906,30 +1138,32 @@ Item {
 
         ListView {
             id: sopRows
-            x: sopHeader.x
-            y: sopTableHeader.y + sopTableHeader.height + 4
-            width: parent.width - x * 2
+            x: 16
+            y: sopTableHeader.y + sopTableHeader.height + 6
+            width: parent.width - 32
             height: Math.max(80, parent.height - y - 16)
-            spacing: Math.max(5, Math.min(10, height * 0.025))
+            spacing: 8
             clip: true
             model: root.sopSteps
             rightMargin: root.sopScrollBarWidth
 
             delegate: Rectangle {
                 width: sopRows.width - sopRows.rightMargin
-                height: Math.max(30, Math.min(42, sopRows.height * 0.18))
-                radius: Math.max(9, Math.min(12, height * 0.32))
+                height: 36
+                radius: 8
                 color: root.resultBackground(modelData.result)
+                border.color: modelData.result === "RUNNING" ? root.colorBrandOrange : "#00000000"
+                border.width: modelData.result === "RUNNING" ? 1 : 0
 
                 Text {
-                    x: 12
+                    x: 10
                     width: parent.width * root.sopNoColumnRatio - x
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData.no
-                    color: modelData.result === "RUNNING" ? "#F59E0B" : "#8B837E"
-                    font.pixelSize: Math.max(10, Math.min(11, parent.height * 0.3))
-                    font.family: "Consolas"
-                    font.weight: modelData.result === "RUNNING" ? Font.Bold : Font.Normal
+                    color: root.resultColor(modelData.result)
+                    font.family: root.monoFont
+                    font.pixelSize: 10
+                    font.weight: Font.Bold
                 }
 
                 Text {
@@ -937,8 +1171,8 @@ Item {
                     width: parent.width * root.sopStepColumnRatio
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData.name
-                    color: modelData.result === "RUNNING" ? "#F59E0B" : "#38332F"
-                    font.pixelSize: Math.max(11, Math.min(13, parent.height * 0.34))
+                    color: modelData.result === "RUNNING" ? root.colorBrandOrange : root.colorTextMain
+                    font.pixelSize: 11
                     font.weight: Font.Medium
                     elide: Text.ElideRight
                 }
@@ -949,7 +1183,8 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData.result
                     color: root.resultColor(modelData.result)
-                    font.pixelSize: Math.max(10, Math.min(11, parent.height * 0.3))
+                    font.family: root.monoFont
+                    font.pixelSize: 10
                     font.weight: Font.Bold
                     horizontalAlignment: Text.AlignHCenter
                     elide: Text.ElideRight
@@ -957,12 +1192,12 @@ Item {
 
                 Text {
                     x: parent.width * (root.sopNoColumnRatio + root.sopStepColumnRatio + root.sopResultColumnRatio)
-                    width: parent.width * root.sopCostColumnRatio - 12
+                    width: parent.width * root.sopCostColumnRatio - 8
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData.cost
-                    color: "#6F6761"
-                    font.pixelSize: Math.max(10, Math.min(11, parent.height * 0.3))
-                    font.family: "Consolas"
+                    color: root.colorTextMuted
+                    font.family: root.monoFont
+                    font.pixelSize: 10
                     horizontalAlignment: Text.AlignRight
                     elide: Text.ElideRight
                 }
@@ -981,28 +1216,28 @@ Item {
         y: sopPanel.y + sopPanel.height + root.gap
         width: root.rightWidth
         height: root.devicePanelHeight
-        radius: 24
-        color: "#FFFFFF"
-        border.color: "#EEE8E3"
+        radius: 14
+        color: root.colorCardBg
+        border.color: root.colorBorder
         clip: true
 
         Text {
             id: deviceTitle
-            x: Math.max(18, parent.width * 0.065)
-            y: Math.max(14, parent.height * 0.1)
+            x: 16
+            y: 15
             text: "设备连接详情"
-            color: "#1B1B1B"
-            font.pixelSize: Math.max(16, Math.min(19, parent.height * 0.13))
+            color: root.colorTextMain
+            font.pixelSize: 14
             font.weight: Font.Black
         }
 
         Column {
             id: deviceRows
-            x: deviceTitle.x
-            y: deviceTitle.y + deviceTitle.height + Math.max(12, parent.height * 0.08)
-            width: parent.width - x * 2
-            height: Math.max(40, parent.height - y - 12)
-            spacing: Math.max(6, Math.min(12, height * 0.08))
+            x: 16
+            y: deviceTitle.y + deviceTitle.height + 15
+            width: parent.width - 32
+            height: Math.max(40, parent.height - y - 14)
+            spacing: Math.max(7, Math.min(11, height * 0.08))
 
             Repeater {
                 model: root.deviceInfo
@@ -1012,19 +1247,20 @@ Item {
                     height: Math.max(18, Math.min(22, (deviceRows.height - deviceRows.spacing * (root.deviceInfo.length - 1)) / root.deviceInfo.length))
 
                     Text {
-                        width: parent.width * 0.44
+                        width: parent.width * 0.42
                         text: modelData.label
-                        color: "#8B837E"
-                        font.pixelSize: Math.max(10, Math.min(12, parent.height * 0.58))
+                        color: root.colorTextMuted
+                        font.pixelSize: 11
                         elide: Text.ElideRight
                     }
 
                     Text {
-                        width: parent.width * 0.56
+                        width: parent.width * 0.58
                         text: modelData.value
-                        color: "#38332F"
+                        color: modelData.value === "READY" ? root.colorPassGreen : root.colorTextMain
                         horizontalAlignment: Text.AlignRight
-                        font.pixelSize: Math.max(10, Math.min(12, parent.height * 0.58))
+                        font.family: root.monoFont
+                        font.pixelSize: 11
                         font.weight: Font.Bold
                         elide: Text.ElideRight
                     }

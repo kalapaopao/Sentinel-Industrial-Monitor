@@ -12,7 +12,7 @@ Window {
     minimumHeight: 760
     visible: true
     title: "Sentinel Industrial Monitor"
-    color: "#F9F9F9"
+    color: "#101418"
 
     property int slotIndex: 0
     property string cameraTitle: "Channel 01"
