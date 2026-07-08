@@ -117,22 +117,20 @@ Item {
                     width: (modeRow.width - 20) / 3
                     height: 38
                     radius: 14
-                    color: modelData.key === "onvif" ? "#F7F7F8" : root.accessButtonColor(modelData.key)
-                    border.color: modelData.key === "onvif" ? "#E5E5E6" : "#00FFFFFF"
-                    opacity: modelData.key === "onvif" ? 0.65 : 1.0
+                    color: root.accessButtonColor(modelData.key)
+                    border.color: "#00FFFFFF"
 
                     Text {
                         anchors.centerIn: parent
                         text: modelData.label
-                        color: modelData.key === "onvif" ? "#9A9A9E" : root.accessTextColor(modelData.key)
+                        color: root.accessTextColor(modelData.key)
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
                     }
 
                     MouseArea {
                         anchors.fill: parent
-                        enabled: modelData.key !== "onvif"
-                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        cursorShape: Qt.PointingHandCursor
                         onClicked: root.accessMode = modelData.key
                     }
                 }
@@ -313,7 +311,7 @@ Item {
                         width: 90
                         height: parent.height
                         text: "UDP"
-                        color: root.tcpTransport ? "#777B83" : "#FFFFFF"
+                        color: "#B9BCC3"
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         font.pixelSize: 13
@@ -324,7 +322,7 @@ Item {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
                         onClicked: function(mouse) {
-                            root.tcpTransport = mouse.x < width / 2
+                            root.tcpTransport = true
                         }
                     }
                 }
@@ -384,11 +382,13 @@ Item {
                         "username": userInput.text,
                         "password": passwordInput.text,
                         "rtspPort": root.numberOr(portInput.text, 554),
+                        "onvifPort": 8899,
                         "channel": root.numberOr(channelInput.text, 1),
                         "mainStream": root.streamMode === "main",
                         "streamMode": root.streamMode,
-                        "tcpTransport": root.tcpTransport,
-                        "customUrl": root.accessMode === "custom" ? customUrlInput.text : customUrlInput.text,
+                        "tcpTransport": true,
+                        "lowLatency": root.streamMode !== "main",
+                        "customUrl": root.accessMode === "custom" ? customUrlInput.text : "",
                         "targetWidth": 640,
                         "targetHeight": 360
                     })

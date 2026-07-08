@@ -31,10 +31,19 @@ void setInputOptions(AVDictionary **options, const FfmpegRtspWorker::Config &con
     av_dict_set(options, "rtsp_transport", config.tcpTransport ? "tcp" : "udp", 0);
     av_dict_set(options, "stimeout", "5000000", 0);
     av_dict_set(options, "rw_timeout", "5000000", 0);
-    av_dict_set(options, "max_delay", "500000", 0);
-    av_dict_set(options, "reorder_queue_size", "16", 0);
-    av_dict_set(options, "probesize", "1048576", 0);
-    av_dict_set(options, "analyzeduration", "1000000", 0);
+    if (config.lowLatency) {
+        av_dict_set(options, "fflags", "nobuffer", 0);
+        av_dict_set(options, "flags", "low_delay", 0);
+        av_dict_set(options, "max_delay", "100000", 0);
+        av_dict_set(options, "reorder_queue_size", "2", 0);
+        av_dict_set(options, "probesize", "32768", 0);
+        av_dict_set(options, "analyzeduration", "100000", 0);
+    } else {
+        av_dict_set(options, "max_delay", "500000", 0);
+        av_dict_set(options, "reorder_queue_size", "16", 0);
+        av_dict_set(options, "probesize", "1048576", 0);
+        av_dict_set(options, "analyzeduration", "1000000", 0);
+    }
 }
 
 enum AVPixelFormat chooseHardwareFormat(AVCodecContext *ctx, const enum AVPixelFormat *pixFmts)

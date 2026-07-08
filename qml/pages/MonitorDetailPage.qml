@@ -1,6 +1,5 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
-import QtQuick.Dialogs
 import "../components"
 
 Item {
@@ -48,21 +47,32 @@ Item {
     property real pageMargin: Math.max(18, Math.min(34, width * 0.018))
     property real headerHeight: Math.max(66, Math.min(78, height * 0.085))
     property real gap: Math.max(10, Math.min(18, width * 0.012))
-    property real rightWidth: Math.max(318, Math.min(380, width * 0.29))
+    property real rightWidth: Math.max(560, Math.min(680, width * 0.36))
+    property real videoAspectRatio: 16 / 10
     property real contentTop: headerHeight + gap
     property real contentBottom: height - pageMargin
     property real contentHeight: Math.max(0, contentBottom - contentTop)
-    property real leftWidth: Math.max(520, width - pageMargin * 2 - gap - rightWidth)
-    property real logHeight: Math.max(112, Math.min(178, contentHeight * 0.23))
-    property real videoHeight: Math.max(240, Math.min(contentHeight - logHeight - gap, leftWidth * 9 / 16))
+    property real logHeight: Math.max(150, Math.min(230, contentHeight * 0.3))
+    property real maxLeftWidth: Math.max(520, width - pageMargin * 2 - gap - rightWidth)
+    property real maxVideoHeight: Math.max(240, contentHeight - logHeight - gap)
+    property real leftWidth: Math.max(520, Math.min(maxLeftWidth, maxVideoHeight * videoAspectRatio))
+    property real videoHeight: Math.max(240, Math.min(maxVideoHeight, leftWidth / videoAspectRatio))
+    property real layoutWidth: leftWidth + gap + rightWidth
+    property real layoutX: Math.max(pageMargin, (width - layoutWidth) / 2)
     property real rightAvailableHeight: Math.max(0, contentHeight - gap * 2)
     property real productionPanelHeight: Math.max(188, Math.min(250, rightAvailableHeight * 0.32))
     property real sopPanelHeight: Math.max(240, Math.min(330, rightAvailableHeight * 0.44))
     property real devicePanelHeight: Math.max(118, rightAvailableHeight - productionPanelHeight - sopPanelHeight)
+    property real sopNoColumnRatio: 0.12
+    property real sopStepColumnRatio: 0.48
+    property real sopResultColumnRatio: 0.22
+    property real sopCostColumnRatio: 0.18
+    property real sopScrollBarWidth: 18
 
     signal backRequested()
     signal releaseRequested(int slotIndex)
     signal addCameraRequested(int slotIndex)
+    signal mqttTestRequested(string message)
 
     function updateCurrentTimeText() {
         var now = new Date()
@@ -159,9 +169,9 @@ Item {
         return lines.join("\n") + "\n"
     }
 
-    function exportLogs(fileUrl) {
+    function exportLogs() {
         if (root.controller) {
-            root.controller.saveTextFile(fileUrl, root.exportLogContent())
+            root.controller.exportTextFileWithDialog(root.exportLogContent())
         }
     }
 
@@ -171,21 +181,20 @@ Item {
         }
     }
 
+    function submitMqttTest() {
+        var message = mqttTestInput.text.trim()
+        if (message.length === 0) {
+            return
+        }
+        root.mqttTestRequested(message)
+    }
+
     Timer {
         interval: 1000
         running: true
         repeat: true
         triggeredOnStart: true
         onTriggered: root.updateCurrentTimeText()
-    }
-
-    FileDialog {
-        id: exportLogDialog
-        title: "导出作业检测日志"
-        fileMode: FileDialog.SaveFile
-        defaultSuffix: "txt"
-        nameFilters: [ "Text files (*.txt)", "All files (*)" ]
-        onAccepted: root.exportLogs(selectedFile)
     }
 
     Rectangle {
@@ -260,55 +269,60 @@ Item {
             anchors.right: releaseButton.left
             anchors.rightMargin: Math.max(16, root.gap)
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 12
+            spacing: 10
 
-            Repeater {
-                model: [
-                    { label: "状态", value: root.statusText(), color: "#16A34A", isStatus: true },
-                    { label: "良率", value: root.yieldRate.toFixed(2) + "%", color: "#F59E0B", isStatus: false }
-                ]
+            Rectangle {
+                width: statusLabel.implicitWidth + statusValue.implicitWidth + 26
+                height: 28
+                radius: 14
+                color: root.status === "online" ? "#DCFCE7" : (root.status === "error" ? "#FDE2DD" : "#F5E9DF")
 
-                Column {
-                    width: Math.max(62, Math.min(86, root.width * 0.05))
-                    spacing: 2
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 6
 
                     Text {
-                        width: parent.width
-                        text: modelData.label
+                        id: statusLabel
+                        text: "状态"
                         color: "#9A928D"
                         font.pixelSize: 10
-                        horizontalAlignment: Text.AlignRight
-                        elide: Text.ElideRight
-                    }
-
-                    Rectangle {
-                        width: Math.min(parent.width, statusKpiLabel.implicitWidth + 24)
-                        height: 22
-                        radius: 11
-                        x: parent.width - width
-                        visible: modelData.isStatus
-                        color: root.status === "online" ? "#DCFCE7" : (root.status === "error" ? "#FDE2DD" : "#F5E9DF")
-
-                        Text {
-                            id: statusKpiLabel
-                            anchors.centerIn: parent
-                            text: modelData.value
-                            color: root.status === "online" ? "#15803D" : (root.status === "error" ? "#BA1A1A" : "#954A00")
-                            font.pixelSize: 10
-                            font.weight: Font.Bold
-                            elide: Text.ElideRight
-                        }
+                        font.weight: Font.Medium
                     }
 
                     Text {
-                        width: parent.width
-                        text: modelData.value
-                        color: modelData.color
-                        font.pixelSize: 13
+                        id: statusValue
+                        text: root.statusText()
+                        color: root.status === "online" ? "#15803D" : (root.status === "error" ? "#BA1A1A" : "#954A00")
+                        font.pixelSize: 11
                         font.weight: Font.Bold
-                        horizontalAlignment: Text.AlignRight
-                        elide: Text.ElideRight
-                        visible: !modelData.isStatus
+                    }
+                }
+            }
+
+            Rectangle {
+                width: yieldLabelHeader.implicitWidth + yieldValueHeader.implicitWidth + 26
+                height: 28
+                radius: 14
+                color: "#FFF7E6"
+
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 6
+
+                    Text {
+                        id: yieldLabelHeader
+                        text: "良率"
+                        color: "#9A928D"
+                        font.pixelSize: 10
+                        font.weight: Font.Medium
+                    }
+
+                    Text {
+                        id: yieldValueHeader
+                        text: root.yieldRate.toFixed(2) + "%"
+                        color: "#F59E0B"
+                        font.pixelSize: 12
+                        font.weight: Font.Bold
                     }
                 }
             }
@@ -316,8 +330,8 @@ Item {
 
         AppButton {
             id: releaseButton
-            anchors.right: settingsIcon.left
-            anchors.rightMargin: Math.max(18, root.gap)
+            anchors.right: parent.right
+            anchors.rightMargin: root.pageMargin
             anchors.verticalCenter: parent.verticalCenter
             width: Math.max(104, Math.min(120, root.width * 0.075))
             height: Math.max(36, Math.min(42, root.headerHeight * 0.56))
@@ -328,21 +342,11 @@ Item {
             borderColor: "#F1D4CB"
             onClicked: root.releaseRequested(root.slotIndex)
         }
-
-        Text {
-            id: settingsIcon
-            anchors.right: parent.right
-            anchors.rightMargin: root.pageMargin
-            anchors.verticalCenter: parent.verticalCenter
-            text: "⚙"
-            color: "#544433"
-            font.pixelSize: Math.max(22, Math.min(26, root.headerHeight * 0.34))
-        }
     }
 
     Rectangle {
         id: videoPanel
-        x: root.pageMargin
+        x: root.layoutX
         y: root.contentTop
         width: root.leftWidth
         height: root.videoHeight
@@ -420,7 +424,7 @@ Item {
 
     Rectangle {
         id: logPanel
-        x: root.pageMargin
+        x: root.layoutX
         y: videoPanel.y + videoPanel.height + root.gap
         width: root.leftWidth
         height: Math.max(0, root.contentBottom - y)
@@ -444,7 +448,8 @@ Item {
                 Repeater {
                     model: [
                         { key: "log", label: "作业检测日志" },
-                        { key: "snapshots", label: "检测快照" }
+                        { key: "snapshots", label: "检测快照" },
+                        { key: "mqtt", label: "MQTT测试" }
                     ]
 
                     Item {
@@ -481,7 +486,8 @@ Item {
             Row {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 18
+                visible: root.bottomPanelMode === "log"
+                spacing: 12
 
                 Item {
                     width: exportLogLabel.implicitWidth
@@ -499,7 +505,7 @@ Item {
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: exportLogDialog.open()
+                        onClicked: root.exportLogs()
                     }
                 }
 
@@ -648,11 +654,65 @@ Item {
                 policy: checkpointFlickable.contentWidth > checkpointFlickable.width ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
             }
         }
+
+        Rectangle {
+            id: mqttPanel
+            visible: root.bottomPanelMode === "mqtt"
+            x: bottomHeader.x
+            y: bottomHeader.y + bottomHeader.height + Math.max(8, parent.height * 0.06)
+            width: parent.width - x * 2
+            height: Math.max(90, parent.height - y - 16)
+            radius: 10
+            color: "#FFFFFF"
+            border.color: mqttTestInput.activeFocus ? "#B56A1F" : "#F1D4CB"
+            border.width: mqttTestInput.activeFocus ? 2 : 1
+            clip: true
+
+            TextEdit {
+                id: mqttTestInput
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                anchors.topMargin: 12
+                anchors.bottomMargin: 50
+                color: "#2B2B2F"
+                font.pixelSize: 13
+                selectByMouse: true
+                wrapMode: TextEdit.Wrap
+                clip: true
+            }
+
+            Text {
+                anchors.left: mqttTestInput.left
+                anchors.top: mqttTestInput.top
+                text: "输入 MQTT 测试消息"
+                color: "#B8B0AA"
+                font.pixelSize: 12
+                visible: mqttTestInput.text.length === 0 && !mqttTestInput.activeFocus
+            }
+
+            AppButton {
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.rightMargin: 10
+                anchors.bottomMargin: 8
+                width: 74
+                height: 32
+                radius: 9
+                text: "发送"
+                normalColor: "#FFF4F1"
+                hoverColor: "#FFE8E1"
+                pressedColor: "#F9D9CF"
+                textColor: "#C64E3A"
+                borderColor: "#F1D4CB"
+                onClicked: root.submitMqttTest()
+            }
+        }
     }
 
     Rectangle {
         id: productionPanel
-        x: root.pageMargin + root.leftWidth + root.gap
+        x: root.layoutX + root.leftWidth + root.gap
         y: root.contentTop
         width: root.rightWidth
         height: root.productionPanelHeight
@@ -793,20 +853,12 @@ Item {
             height: 26
 
             Text {
-                width: parent.width - 28
+                width: parent.width
                 text: "当前作业检测流（SOP）"
                 color: "#1B1B1B"
                 font.pixelSize: Math.max(16, Math.min(18, sopPanel.height * 0.065))
                 font.weight: Font.Black
                 elide: Text.ElideRight
-            }
-
-            Text {
-                width: 28
-                text: "⋮"
-                color: "#544433"
-                font.pixelSize: 20
-                horizontalAlignment: Text.AlignRight
             }
         }
 
@@ -814,11 +866,11 @@ Item {
             id: sopTableHeader
             x: sopHeader.x
             y: sopHeader.y + sopHeader.height + Math.max(10, sopPanel.height * 0.035)
-            width: parent.width - x * 2
+            width: parent.width - x * 2 - root.sopScrollBarWidth
             height: 22
 
             Text {
-                width: parent.width * 0.14
+                width: parent.width * root.sopNoColumnRatio
                 text: "NO."
                 color: "#A8A1A0"
                 font.pixelSize: 10
@@ -826,7 +878,7 @@ Item {
             }
 
             Text {
-                width: parent.width * 0.46
+                width: parent.width * root.sopStepColumnRatio
                 text: "检测步骤"
                 color: "#A8A1A0"
                 font.pixelSize: 10
@@ -834,7 +886,7 @@ Item {
             }
 
             Text {
-                width: parent.width * 0.2
+                width: parent.width * root.sopResultColumnRatio
                 text: "结果"
                 color: "#A8A1A0"
                 font.pixelSize: 10
@@ -843,7 +895,7 @@ Item {
             }
 
             Text {
-                width: parent.width * 0.2
+                width: parent.width * root.sopCostColumnRatio
                 text: "用时"
                 color: "#A8A1A0"
                 font.pixelSize: 10
@@ -861,7 +913,7 @@ Item {
             spacing: Math.max(5, Math.min(10, height * 0.025))
             clip: true
             model: root.sopSteps
-            rightMargin: 10
+            rightMargin: root.sopScrollBarWidth
 
             delegate: Rectangle {
                 width: sopRows.width - sopRows.rightMargin
@@ -871,7 +923,7 @@ Item {
 
                 Text {
                     x: 12
-                    width: parent.width * 0.12
+                    width: parent.width * root.sopNoColumnRatio - x
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData.no
                     color: modelData.result === "RUNNING" ? "#F59E0B" : "#8B837E"
@@ -881,8 +933,8 @@ Item {
                 }
 
                 Text {
-                    x: parent.width * 0.16
-                    width: parent.width * 0.42
+                    x: parent.width * root.sopNoColumnRatio
+                    width: parent.width * root.sopStepColumnRatio
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData.name
                     color: modelData.result === "RUNNING" ? "#F59E0B" : "#38332F"
@@ -892,8 +944,8 @@ Item {
                 }
 
                 Text {
-                    x: parent.width * 0.62
-                    width: parent.width * 0.18
+                    x: parent.width * (root.sopNoColumnRatio + root.sopStepColumnRatio)
+                    width: parent.width * root.sopResultColumnRatio
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData.result
                     color: root.resultColor(modelData.result)
@@ -904,8 +956,8 @@ Item {
                 }
 
                 Text {
-                    x: parent.width * 0.8
-                    width: parent.width * 0.16
+                    x: parent.width * (root.sopNoColumnRatio + root.sopStepColumnRatio + root.sopResultColumnRatio)
+                    width: parent.width * root.sopCostColumnRatio - 12
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData.cost
                     color: "#6F6761"
@@ -917,6 +969,7 @@ Item {
             }
 
             ScrollBar.vertical: ScrollBar {
+                width: root.sopScrollBarWidth
                 policy: sopRows.contentHeight > sopRows.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
             }
         }

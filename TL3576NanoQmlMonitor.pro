@@ -1,4 +1,4 @@
-QT += core gui qml quick network
+QT += core gui qml quick network widgets mqtt
 
 CONFIG += c++17
 
@@ -24,12 +24,16 @@ tl3576 {
 SOURCES += \
     main.cpp \
     src/camera/CameraController.cpp \
-    src/camera/CameraImageProvider.cpp
+    src/camera/CameraImageProvider.cpp \
+    src/camera/OnvifRtspResolver.cpp \
+    src/mqtt/MqttStationClient.cpp
 
 HEADERS += \
     src/camera/CameraController.h \
     src/camera/CameraStreamWorker.h \
-    src/camera/CameraImageProvider.h
+    src/camera/CameraImageProvider.h \
+    src/camera/OnvifRtspResolver.h \
+    src/mqtt/MqttStationClient.h
 
 win32 {
     DEFINES += TL3576NANO_ENABLE_FFMPEG

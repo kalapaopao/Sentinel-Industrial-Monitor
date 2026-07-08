@@ -18,12 +18,19 @@ public:
         QString username;
         QString password;
         int rtspPort = 554;
+        int onvifPort = 8899;
         int channel = 1;
+        QString accessMode = QStringLiteral("template");
+        QString streamMode = QStringLiteral("sub");
         bool mainStream = true;
         bool tcpTransport = true;
+        bool lowLatency = true;
         QString customUrl;
         int targetWidth = 640;
         int targetHeight = 360;
+        int rtspLatencyMs = 100;
+        int sinkMaxBuffers = 2;
+        int uiFrameIntervalMs = 50;
     };
 
     FfmpegRtspWorker(int slotIndex, const Config &config, QObject *parent = nullptr);

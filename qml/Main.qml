@@ -103,6 +103,11 @@ Window {
         onReleaseRequested: function(slotIndex) {
             cameraController.closeSlot(slotIndex)
         }
+
+        onMqttTestRequested: function(message) {
+            addLog("MQTT", "Test detect/request requested: " + message)
+            mqttStationClient.publishTestDetectRequest(message)
+        }
     }
 
     CameraConfigDialog {
@@ -177,6 +182,14 @@ Window {
             resetCheckpointSnapshots()
             addLog("CAMERA", "Slot " + (slotIndex + 1) + " released.")
         }
+
+        function onLogMessage(type, message) {
+            addLog(type, message)
+        }
+    }
+
+    Connections {
+        target: mqttStationClient
 
         function onLogMessage(type, message) {
             addLog(type, message)

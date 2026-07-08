@@ -1,0 +1,7 @@
+# 识别参数
+detector:
+  enemy_color: red      # 敌方颜色(red/blue/black)
+  conf_threshold: 0.65  # 置信度阈值
+  iou_threshold: 0.5    # IoU 阈值
+  # 识别模型路径
+  engine_path: "/home/nvidia/code/lan-camera/tasks/Armor_Recognize/0526.engine"

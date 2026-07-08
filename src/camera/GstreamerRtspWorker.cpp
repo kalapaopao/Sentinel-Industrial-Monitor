@@ -29,6 +29,9 @@ struct PipelineContext {
     bool loggedUnsupportedFormat = false;
     int targetWidth = 640;
     int targetHeight = 360;
+    bool lowLatency = true;
+    int rtspLatencyMs = 100;
+    int sinkMaxBuffers = 2;
     QString outputFormat = QStringLiteral("BGRx");
     QElapsedTimer decodeTimer;
 };
@@ -273,7 +276,8 @@ bool createCodecChain(PipelineContext *context, const char *encodingName)
     g_object_set(G_OBJECT(context->sink),
                  "emit-signals", TRUE,
                  "sync", FALSE,
-                 "max-buffers", 2,
+                 "qos", FALSE,
+                 "max-buffers", qMax(1, context->sinkMaxBuffers),
                  "drop", TRUE,
                  NULL);
     g_signal_connect(context->sink, "new-sample", G_CALLBACK(onNewSample), context);
@@ -310,7 +314,7 @@ bool createCodecChain(PipelineContext *context, const char *encodingName)
     gst_element_sync_state_with_parent(context->sink);
 
     context->worker->deliverLog(QStringLiteral("CAMERA"),
-                                QStringLiteral("GStreamer pipeline: rtspsrc -> %1 -> %2 -> %3 -> videoconvert -> videoscale -> %4 %5x%6 -> appsink.")
+                                QStringLiteral("GStreamer pipeline: rtspsrc -> %1 -> %2 -> %3 -> videoconvert -> videoscale -> %4 %5x%6 -> appsink(latest frame).")
                                     .arg(QString::fromLatin1(depayName),
                                          QString::fromLatin1(parseName),
                                          decoderName,
@@ -395,10 +399,12 @@ void GstreamerRtspWorker::process()
 
     const QString url = buildRtspUrl();
     deliverLog(QStringLiteral("CAMERA"),
-               QStringLiteral("Slot %1 opening %2 via GStreamer/%3, stream=%4, target=%5x%6.")
+               QStringLiteral("Slot %1 opening %2 via GStreamer/%3, access=%4, streamMode=%5, stream=%6, target=%7x%8.")
                    .arg(m_slotIndex + 1)
                    .arg(sanitizeUrl(url),
-                        m_config.tcpTransport ? QStringLiteral("TCP") : QStringLiteral("UDP"))
+                        m_config.tcpTransport ? QStringLiteral("TCP") : QStringLiteral("UDP"),
+                        m_config.accessMode,
+                        m_config.streamMode)
                    .arg(m_config.mainStream ? 0 : 1)
                    .arg(m_config.targetWidth)
                    .arg(m_config.targetHeight));
@@ -421,7 +427,14 @@ void GstreamerRtspWorker::process()
     context.pipeline = pipeline;
     context.targetWidth = m_config.targetWidth;
     context.targetHeight = m_config.targetHeight;
+    context.lowLatency = m_config.lowLatency;
+    context.rtspLatencyMs = qMax(30, m_config.rtspLatencyMs);
+    context.sinkMaxBuffers = qMax(1, m_config.sinkMaxBuffers);
     context.decodeTimer.start();
+    deliverLog(QStringLiteral("CAMERA"),
+               QStringLiteral("GStreamer TCP tuning: latency=%1 ms, appsink max-buffers=%2, drop-old-frames=true, qos=false.")
+                   .arg(context.rtspLatencyMs)
+                   .arg(context.sinkMaxBuffers));
 
     const guint protocols = m_config.tcpTransport ? 4u : 1u;
     const QByteArray urlBytes = url.toUtf8();
@@ -430,7 +443,7 @@ void GstreamerRtspWorker::process()
     g_object_set(G_OBJECT(source),
                  "location", urlBytes.constData(),
                  "protocols", protocols,
-                 "latency", 80,
+                 "latency", context.rtspLatencyMs,
                  "drop-on-latency", TRUE,
                  NULL);
     if (!m_config.username.trimmed().isEmpty()) {

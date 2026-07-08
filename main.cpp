@@ -1,4 +1,4 @@
-#include <QGuiApplication>
+#include <QApplication>
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
@@ -10,6 +10,7 @@
 
 #include "src/camera/CameraController.h"
 #include "src/camera/CameraImageProvider.h"
+#include "src/mqtt/MqttStationClient.h"
 
 static QFile *gLogFile = nullptr;
 
@@ -58,7 +59,7 @@ int main(int argc, char *argv[])
     QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
 #endif
 
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
     QFile logFile(QFileInfo(app.applicationFilePath()).absolutePath() + QStringLiteral("/runtime.log"));
     if (logFile.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
         gLogFile = &logFile;
@@ -74,7 +75,9 @@ int main(int argc, char *argv[])
 
     QQmlApplicationEngine engine;
     CameraController cameraController;
+    MqttStationClient mqttStationClient;
     engine.rootContext()->setContextProperty(QStringLiteral("cameraController"), &cameraController);
+    engine.rootContext()->setContextProperty(QStringLiteral("mqttStationClient"), &mqttStationClient);
     engine.addImageProvider(QStringLiteral("camera"), new CameraImageProvider(&cameraController));
 
     const QUrl url(QStringLiteral("qrc:/qml/Main.qml"));
@@ -91,6 +94,8 @@ int main(int argc, char *argv[])
         qCritical() << "Failed to load QML root:" << url;
         return -1;
     }
+
+    QTimer::singleShot(0, &mqttStationClient, &MqttStationClient::start);
 
     if (app.arguments().contains(QStringLiteral("--probe-camera"))) {
         qInfo() << "Probe camera mode enabled.";

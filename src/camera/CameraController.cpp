@@ -1,7 +1,11 @@
 #include "CameraController.h"
 
+#include "OnvifRtspResolver.h"
+
+#include <QDateTime>
 #include <QDebug>
 #include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QMetaObject>
 #include <QMutexLocker>
@@ -29,9 +33,13 @@ QVariantMap CameraController::defaultConfig() const
     config.insert(QStringLiteral("username"), QStringLiteral("admin"));
     config.insert(QStringLiteral("password"), QString());
     config.insert(QStringLiteral("rtspPort"), 554);
+    config.insert(QStringLiteral("onvifPort"), 8899);
     config.insert(QStringLiteral("channel"), 1);
+    config.insert(QStringLiteral("accessMode"), QStringLiteral("template"));
+    config.insert(QStringLiteral("streamMode"), QStringLiteral("sub"));
     config.insert(QStringLiteral("mainStream"), true);
     config.insert(QStringLiteral("tcpTransport"), true);
+    config.insert(QStringLiteral("lowLatency"), true);
     config.insert(QStringLiteral("customUrl"), QString());
     config.insert(QStringLiteral("targetWidth"), 640);
     config.insert(QStringLiteral("targetHeight"), 360);
@@ -51,12 +59,48 @@ bool CameraController::openSlot(int slotIndex, const QVariant &config)
     stopSlot(slotIndex, false);
 
     CameraStreamWorker::Config workerConfig = configFromVariant(config);
+    if (workerConfig.accessMode == QStringLiteral("onvif")) {
+        OnvifRtspResolver resolver;
+        OnvifRtspResolver::Request request;
+        request.ip = workerConfig.ip;
+        request.username = workerConfig.username;
+        request.password = workerConfig.password;
+        request.onvifPort = workerConfig.onvifPort;
+        request.profileIndex = workerConfig.mainStream ? 0 : 1;
+        request.timeoutMs = 3000;
+
+        const OnvifRtspResolver::Result result = resolver.resolve(request);
+        if (result.ok) {
+            workerConfig.customUrl = result.url;
+            emit logMessage(QStringLiteral("CAMERA"),
+                            QStringLiteral("ONVIF profile %1/%2 resolved: %3.")
+                                .arg(request.profileIndex + 1)
+                                .arg(result.profileCount)
+                                .arg(result.profileName.isEmpty()
+                                         ? result.profileToken
+                                         : result.profileName));
+            qInfo() << "CameraController::openSlot ONVIF resolved"
+                    << "profileIndex =" << request.profileIndex
+                    << "profileCount =" << result.profileCount
+                    << "url =" << result.url;
+        } else {
+            emit logMessage(QStringLiteral("CAMERA"),
+                            QStringLiteral("ONVIF resolve failed, fallback to RTSP template: %1")
+                                .arg(result.error));
+            qWarning() << "CameraController::openSlot ONVIF resolve failed"
+                       << result.error;
+        }
+    }
     qInfo() << "CameraController::openSlot parsed config"
             << "ip =" << workerConfig.ip
             << "port =" << workerConfig.rtspPort
+            << "onvifPort =" << workerConfig.onvifPort
             << "user =" << workerConfig.username
+            << "accessMode =" << workerConfig.accessMode
+            << "streamMode =" << workerConfig.streamMode
             << "mainStream =" << workerConfig.mainStream
             << "tcp =" << workerConfig.tcpTransport
+            << "lowLatency =" << workerConfig.lowLatency
             << "target =" << QSize(workerConfig.targetWidth, workerConfig.targetHeight);
     CameraStreamWorker *worker = new CameraStreamWorker(slotIndex, workerConfig);
     QThread *thread = new QThread(this);
@@ -87,6 +131,8 @@ bool CameraController::openSlot(int slotIndex, const QVariant &config)
             snapshot = QImage();
         }
         slot.snapshotRevisions.fill(0);
+        slot.uiFrameIntervalMs = workerConfig.uiFrameIntervalMs;
+        slot.lastFrameNotifyUtcMs = 0;
         slot.frameChangePending = false;
         ++slot.revision;
     }
@@ -220,6 +266,24 @@ bool CameraController::saveTextFile(const QUrl &fileUrl, const QString &content)
     return true;
 }
 
+bool CameraController::exportTextFileWithDialog(const QString &content)
+{
+    const QString defaultName = QStringLiteral("operation-log-%1.txt")
+        .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss")));
+    const QString defaultPath = QDir::home().filePath(defaultName);
+    const QString fileName = QFileDialog::getSaveFileName(
+        nullptr,
+        QStringLiteral("导出作业检测日志"),
+        defaultPath,
+        QStringLiteral("Text files (*.txt);;All files (*)"));
+
+    if (fileName.isEmpty()) {
+        return false;
+    }
+
+    return saveTextFile(QUrl::fromLocalFile(fileName), content);
+}
+
 QImage CameraController::frameForSlot(int slotIndex, QSize *size) const
 {
     if (!isValidSlot(slotIndex)) {
@@ -263,11 +327,15 @@ void CameraController::handleFrameReady(int slotIndex, const QImage &image)
     SlotState &slot = m_slots[slotIndex];
     int revision = 0;
     bool shouldNotify = false;
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
     {
         QMutexLocker locker(&slot.mutex);
         slot.frame = image;
         revision = ++slot.revision;
-        if (!slot.frameChangePending) {
+        const bool intervalElapsed = slot.lastFrameNotifyUtcMs <= 0
+            || nowMs - slot.lastFrameNotifyUtcMs >= slot.uiFrameIntervalMs;
+        if (intervalElapsed && !slot.frameChangePending) {
+            slot.lastFrameNotifyUtcMs = nowMs;
             slot.frameChangePending = true;
             shouldNotify = true;
         }
@@ -336,12 +404,34 @@ CameraStreamWorker::Config CameraController::configFromVariant(const QVariant &c
     result.username = merged.value(QStringLiteral("username")).toString();
     result.password = merged.value(QStringLiteral("password")).toString();
     result.rtspPort = merged.value(QStringLiteral("rtspPort")).toInt();
+    result.onvifPort = merged.value(QStringLiteral("onvifPort"), 8899).toInt();
     result.channel = merged.value(QStringLiteral("channel")).toInt();
-    result.mainStream = merged.value(QStringLiteral("mainStream")).toBool();
-    result.tcpTransport = merged.value(QStringLiteral("tcpTransport"), true).toBool();
+    result.accessMode = merged.value(QStringLiteral("accessMode"), QStringLiteral("template")).toString().trimmed();
+    result.streamMode = merged.value(QStringLiteral("streamMode"), QStringLiteral("sub")).toString().trimmed();
+    if (result.accessMode.isEmpty()) {
+        result.accessMode = QStringLiteral("template");
+    }
+    if (result.streamMode.isEmpty()) {
+        result.streamMode = QStringLiteral("sub");
+    }
+    result.mainStream = result.streamMode == QStringLiteral("main")
+        || (result.streamMode != QStringLiteral("sub")
+            && result.streamMode != QStringLiteral("auto")
+            && merged.value(QStringLiteral("mainStream")).toBool());
+    result.tcpTransport = true;
+    result.lowLatency = !result.mainStream;
     result.customUrl = merged.value(QStringLiteral("customUrl")).toString().trimmed();
     result.targetWidth = qMax(160, merged.value(QStringLiteral("targetWidth")).toInt());
     result.targetHeight = qMax(90, merged.value(QStringLiteral("targetHeight")).toInt());
+    if (result.mainStream) {
+        result.rtspLatencyMs = 220;
+        result.sinkMaxBuffers = 3;
+        result.uiFrameIntervalMs = 67;
+    } else {
+        result.rtspLatencyMs = 100;
+        result.sinkMaxBuffers = 2;
+        result.uiFrameIntervalMs = 50;
+    }
     return result;
 }
 
@@ -388,6 +478,7 @@ void CameraController::stopSlot(int slotIndex, bool emitClosed)
             snapshot = QImage();
         }
         slot.snapshotRevisions.fill(0);
+        slot.lastFrameNotifyUtcMs = 0;
         slot.frameChangePending = false;
         ++slot.revision;
     }
