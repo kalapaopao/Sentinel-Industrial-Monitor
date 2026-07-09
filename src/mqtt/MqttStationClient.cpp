@@ -2,42 +2,47 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDebug>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QNetworkProxy>
-#include <QNetworkProxyFactory>
+#include <QMetaObject>
 
-#include <QtMqtt/QMqttSubscription>
-#include <QtMqtt/QMqttTopicFilter>
-#include <QtMqtt/QMqttTopicName>
+#include <mosquitto.h>
+
+namespace {
+
+const char kPublishTopic[] = "test/from-rk";
+const char kSubscribeTopic[] = "test/from-nx";
+const int kKeepAliveSeconds = 60;
+const int kReconnectDelayMs = 2000;
+
+QString mosquittoErrorText(int result)
+{
+    return QString::fromLocal8Bit(mosquitto_strerror(result));
+}
+
+} // namespace
 
 MqttStationClient::MqttStationClient(QObject *parent)
     : QObject(parent)
 {
-    QNetworkProxyFactory::setUseSystemConfiguration(false);
-    QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
-
-    m_reconnectTimer.setInterval(2000);
+    m_reconnectTimer.setInterval(kReconnectDelayMs);
     m_reconnectTimer.setSingleShot(true);
     connect(&m_reconnectTimer, &QTimer::timeout, this, &MqttStationClient::connectToBroker);
 
     m_heartbeatTimer.setInterval(1000);
     connect(&m_heartbeatTimer, &QTimer::timeout, this, &MqttStationClient::publishHeartbeat);
+}
 
-    connect(&m_client, &QMqttClient::connected, this, &MqttStationClient::handleConnected);
-    connect(&m_client, &QMqttClient::disconnected, this, &MqttStationClient::handleDisconnected);
-    connect(&m_client, &QMqttClient::stateChanged, this, &MqttStationClient::handleStateChanged);
-    connect(&m_client, &QMqttClient::errorChanged, this, &MqttStationClient::handleErrorChanged);
-    connect(&m_client,
-            &QMqttClient::messageReceived,
-            this,
-            &MqttStationClient::handleMessageReceived);
+MqttStationClient::~MqttStationClient()
+{
+    stop();
 }
 
 bool MqttStationClient::isConnected() const
 {
-    return m_client.state() == QMqttClient::Connected;
+    return m_connected;
 }
 
 bool MqttStationClient::isReady() const
@@ -123,7 +128,11 @@ void MqttStationClient::start()
     }
 
     m_started = true;
-    applyClientConfig();
+    if (!initializeClient()) {
+        m_started = false;
+        return;
+    }
+
     connectToBroker();
 }
 
@@ -134,18 +143,22 @@ void MqttStationClient::stop()
     m_heartbeatTimer.stop();
     setReady(false);
 
-    if (isConnected()) {
+    if (m_connected) {
         publishPresence(false, utcMsString());
     }
 
-    m_client.disconnectFromHost();
+    destroyClient();
 }
 
 void MqttStationClient::publishTestDetectRequest(const QString &checkpointId)
 {
     if (!isConnected()) {
         log(QStringLiteral("detect/request skipped: MQTT is not connected, reconnect requested."));
-        start();
+        if (!m_started) {
+            start();
+        } else if (!m_reconnectTimer.isActive()) {
+            m_reconnectTimer.start();
+        }
         return;
     }
 
@@ -183,70 +196,94 @@ void MqttStationClient::publishTestDetectRequest(const QString &checkpointId)
     pending.requestUtcMs = requestUtcMs;
     m_pendingRequests.insert(taskId, pending);
 
-    publishJson(topicUp(QStringLiteral("detect/request")), object, 1, false);
+    publishJson(publishTopic(), object, 1, false);
 }
 
 void MqttStationClient::connectToBroker()
+{
+    if (!m_started || !m_client || m_connected) {
+        return;
+    }
+
+    int result = MOSQ_ERR_SUCCESS;
+    if (m_loopRunning) {
+        log(QStringLiteral("Reconnecting MQTT broker %1:%2").arg(m_host).arg(m_port));
+        result = mosquitto_reconnect_async(m_client);
+    } else {
+        const QByteArray hostBytes = m_host.toUtf8();
+        log(QStringLiteral("Connecting MQTT broker %1:%2, publish=%3, subscribe=%4")
+                .arg(m_host)
+                .arg(m_port)
+                .arg(publishTopic())
+                .arg(subscribeTopic()));
+        result = mosquitto_connect_async(m_client, hostBytes.constData(), m_port, kKeepAliveSeconds);
+        if (result == MOSQ_ERR_SUCCESS) {
+            result = mosquitto_loop_start(m_client);
+            m_loopRunning = (result == MOSQ_ERR_SUCCESS);
+        }
+    }
+
+    if (result != MOSQ_ERR_SUCCESS) {
+        log(QStringLiteral("MQTT connection request failed: %1 (%2)")
+                .arg(mosquittoErrorText(result))
+                .arg(result));
+        if (m_started && !m_reconnectTimer.isActive()) {
+            m_reconnectTimer.start();
+        }
+    }
+}
+
+void MqttStationClient::handleConnected(int result)
 {
     if (!m_started) {
         return;
     }
 
-    if (m_client.state() != QMqttClient::Disconnected) {
-        log(QStringLiteral("MQTT reconnect skipped, current state=%1")
-                .arg(mqttStateName(m_client.state())));
+    if (result != 0) {
+        log(QStringLiteral("MQTT broker rejected connection: %1 (%2)")
+                .arg(mosquitto_connack_string(result))
+                .arg(result));
+        if (!m_reconnectTimer.isActive()) {
+            m_reconnectTimer.start();
+        }
         return;
     }
 
-    applyClientConfig();
-    log(QStringLiteral("Connecting MQTT broker %1:%2, clientId=%3")
-            .arg(m_host)
-            .arg(m_port)
-            .arg(m_client.clientId()));
-    m_client.connectToHost();
-}
-
-void MqttStationClient::handleConnected()
-{
-    log(QStringLiteral("MQTT connected."));
     m_reconnectTimer.stop();
-    emit connectionStateChanged();
+    if (!m_connected) {
+        m_connected = true;
+        emit connectionStateChanged();
+    }
 
-    subscribeDownTopics();
+    log(QStringLiteral("MQTT connected."));
+    subscribeInputTopic();
     publishPresence(true, utcMsString());
     publishHello();
 }
 
-void MqttStationClient::handleDisconnected()
+void MqttStationClient::handleDisconnected(int result)
 {
-    log(QStringLiteral("MQTT disconnected."));
+    if (m_connected) {
+        m_connected = false;
+        emit connectionStateChanged();
+    }
+
     m_heartbeatTimer.stop();
     setReady(false);
-    emit connectionStateChanged();
+    log(QStringLiteral("MQTT disconnected: %1 (%2)")
+            .arg(mosquittoErrorText(result))
+            .arg(result));
 
     if (m_started && !m_reconnectTimer.isActive()) {
-        log(QStringLiteral("MQTT reconnect scheduled in 2000 ms."));
+        log(QStringLiteral("MQTT reconnect scheduled in %1 ms.").arg(kReconnectDelayMs));
         m_reconnectTimer.start();
     }
 }
 
-void MqttStationClient::handleStateChanged(QMqttClient::ClientState state)
+void MqttStationClient::handleMessageReceived(const QByteArray &message, const QString &topic)
 {
-    log(QStringLiteral("MQTT state changed: %1").arg(mqttStateName(state)));
-}
-
-void MqttStationClient::handleErrorChanged(QMqttClient::ClientError error)
-{
-    if (error != QMqttClient::NoError) {
-        log(QStringLiteral("MQTT error: %1").arg(mqttErrorName(error)));
-    }
-}
-
-void MqttStationClient::handleMessageReceived(const QByteArray &message, const QMqttTopicName &topic)
-{
-    const QString topicName = topic.name();
     log(QStringLiteral("RX topic=%1 localUtcMs=%2 payload=%3")
-            .arg(topicName)
+            .arg(topic)
             .arg(utcMsString())
             .arg(QString::fromUtf8(message)));
 
@@ -259,19 +296,16 @@ void MqttStationClient::handleMessageReceived(const QByteArray &message, const Q
     const QJsonObject object = document.object();
     const QString type = object.value(QStringLiteral("type")).toString();
 
-    if (topicName == topicDown(QStringLiteral("ready")) || type == QStringLiteral("system/ready")) {
+    if (type == QStringLiteral("system/ready")) {
         handleReady(object);
-    } else if (topicName == topicDown(QStringLiteral("detect/accepted"))
-               || type == QStringLiteral("detect/accepted")) {
+    } else if (type == QStringLiteral("detect/accepted")) {
         handleAccepted(object);
-    } else if (topicName == topicDown(QStringLiteral("detect/result"))
-               || type == QStringLiteral("detect/result")) {
+    } else if (type == QStringLiteral("detect/result")) {
         handleResult(object);
-    } else if (topicName == topicDown(QStringLiteral("detect/error"))
-               || type == QStringLiteral("detect/error")) {
+    } else if (type == QStringLiteral("detect/error")) {
         handleError(object);
     } else {
-        log(QStringLiteral("RX ignored: unsupported down message type=%1").arg(type));
+        log(QStringLiteral("RX ignored: unsupported message type=%1").arg(type));
     }
 }
 
@@ -297,7 +331,7 @@ void MqttStationClient::publishHeartbeat()
     object.insert(QStringLiteral("utcMs"), utcMsString());
     object.insert(QStringLiteral("cameraStates"), cameraStates);
 
-    publishJson(topicUp(QStringLiteral("heartbeat")), object, 0, false);
+    publishJson(publishTopic(), object, 0, false);
 }
 
 QString MqttStationClient::utcMsString() const
@@ -315,76 +349,48 @@ QByteArray MqttStationClient::compactJsonBytes(const QJsonObject &object) const
     return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
 
-QString MqttStationClient::topicRoot() const
+QString MqttStationClient::publishTopic() const
 {
-    return QStringLiteral("vision/v1/stations/%1").arg(m_stationId);
+    return QString::fromLatin1(kPublishTopic);
 }
 
-QString MqttStationClient::topicPresence() const
+QString MqttStationClient::subscribeTopic() const
 {
-    return topicRoot() + QStringLiteral("/presence");
+    return QString::fromLatin1(kSubscribeTopic);
 }
 
-QString MqttStationClient::topicUp(const QString &name) const
+bool MqttStationClient::initializeClient()
 {
-    return topicRoot() + QStringLiteral("/up/") + name;
-}
-
-QString MqttStationClient::topicDown(const QString &name) const
-{
-    return topicRoot() + QStringLiteral("/down/") + name;
-}
-
-QString MqttStationClient::downFilter() const
-{
-    return topicRoot() + QStringLiteral("/down/#");
-}
-
-QString MqttStationClient::mqttStateName(QMqttClient::ClientState state) const
-{
-    switch (state) {
-    case QMqttClient::Disconnected:
-        return QStringLiteral("Disconnected");
-    case QMqttClient::Connecting:
-        return QStringLiteral("Connecting");
-    case QMqttClient::Connected:
-        return QStringLiteral("Connected");
+    if (m_client) {
+        return true;
     }
-    return QStringLiteral("Unknown");
-}
 
-QString MqttStationClient::mqttErrorName(QMqttClient::ClientError error) const
-{
-    switch (error) {
-    case QMqttClient::NoError:
-        return QStringLiteral("NoError");
-    case QMqttClient::InvalidProtocolVersion:
-        return QStringLiteral("InvalidProtocolVersion");
-    case QMqttClient::IdRejected:
-        return QStringLiteral("IdRejected");
-    case QMqttClient::ServerUnavailable:
-        return QStringLiteral("ServerUnavailable");
-    case QMqttClient::BadUsernameOrPassword:
-        return QStringLiteral("BadUsernameOrPassword");
-    case QMqttClient::NotAuthorized:
-        return QStringLiteral("NotAuthorized");
-    case QMqttClient::TransportInvalid:
-        return QStringLiteral("TransportInvalid");
-    case QMqttClient::ProtocolViolation:
-        return QStringLiteral("ProtocolViolation");
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    case QMqttClient::Mqtt5SpecificError:
-        return QStringLiteral("Mqtt5SpecificError");
-#endif
-    case QMqttClient::UnknownError:
-        return QStringLiteral("UnknownError");
-    default:
-        return QStringLiteral("UnknownError");
+    int result = mosquitto_lib_init();
+    if (result != MOSQ_ERR_SUCCESS) {
+        log(QStringLiteral("mosquitto_lib_init failed: %1 (%2)")
+                .arg(mosquittoErrorText(result))
+                .arg(result));
+        return false;
     }
-}
+    m_libraryInitialized = true;
 
-void MqttStationClient::applyClientConfig()
-{
+    const QString clientId = QStringLiteral("vision-tl3576-%1-%2")
+                                 .arg(m_stationId)
+                                 .arg(QCoreApplication::applicationPid());
+    const QByteArray clientIdBytes = clientId.toUtf8();
+    m_client = mosquitto_new(clientIdBytes.constData(), true, this);
+    if (!m_client) {
+        log(QStringLiteral("mosquitto_new failed."));
+        destroyClient();
+        return false;
+    }
+
+    mosquitto_connect_callback_set(m_client, &MqttStationClient::onConnect);
+    mosquitto_disconnect_callback_set(m_client, &MqttStationClient::onDisconnect);
+    mosquitto_message_callback_set(m_client, &MqttStationClient::onMessage);
+    mosquitto_publish_callback_set(m_client, &MqttStationClient::onPublish);
+    mosquitto_reconnect_delay_set(m_client, 2, 10, true);
+
     QJsonObject will;
     will.insert(QStringLiteral("protocolVersion"), 1);
     will.insert(QStringLiteral("type"), QStringLiteral("system/presence"));
@@ -392,34 +398,62 @@ void MqttStationClient::applyClientConfig()
     will.insert(QStringLiteral("deviceId"), m_deviceId);
     will.insert(QStringLiteral("online"), false);
     will.insert(QStringLiteral("utcMs"), QStringLiteral("0"));
+    const QByteArray willPayload = compactJsonBytes(will);
+    result = mosquitto_will_set(m_client,
+                                kPublishTopic,
+                                willPayload.size(),
+                                willPayload.constData(),
+                                1,
+                                true);
+    if (result != MOSQ_ERR_SUCCESS) {
+        log(QStringLiteral("mosquitto_will_set failed: %1 (%2)")
+                .arg(mosquittoErrorText(result))
+                .arg(result));
+        destroyClient();
+        return false;
+    }
 
-    m_client.setHostname(m_host);
-    m_client.setPort(static_cast<quint16>(m_port));
-    m_client.setClientId(QStringLiteral("vision-tl3576-%1").arg(m_stationId));
-    m_client.setProtocolVersion(QMqttClient::MQTT_3_1_1);
-    m_client.setWillTopic(topicPresence());
-    m_client.setWillMessage(compactJsonBytes(will));
-    m_client.setWillQoS(1);
-    m_client.setWillRetain(true);
+    return true;
 }
 
-void MqttStationClient::subscribeDownTopics()
+void MqttStationClient::destroyClient()
 {
-    QMqttSubscription *subscription = m_client.subscribe(QMqttTopicFilter(downFilter()), 1);
-    if (!subscription) {
-        log(QStringLiteral("Subscribe failed immediately topic=%1").arg(downFilter()));
+    if (m_client) {
+        mosquitto_disconnect(m_client);
+        if (m_loopRunning) {
+            mosquitto_loop_stop(m_client, true);
+            m_loopRunning = false;
+        }
+        mosquitto_destroy(m_client);
+        m_client = nullptr;
+    }
+
+    if (m_connected) {
+        m_connected = false;
+        emit connectionStateChanged();
+    }
+
+    if (m_libraryInitialized) {
+        mosquitto_lib_cleanup();
+        m_libraryInitialized = false;
+    }
+}
+
+void MqttStationClient::subscribeInputTopic()
+{
+    int messageId = 0;
+    const int result = mosquitto_subscribe(m_client, &messageId, kSubscribeTopic, 1);
+    if (result != MOSQ_ERR_SUCCESS) {
+        log(QStringLiteral("Subscribe failed topic=%1: %2 (%3)")
+                .arg(subscribeTopic())
+                .arg(mosquittoErrorText(result))
+                .arg(result));
         return;
     }
 
-    log(QStringLiteral("Subscribe requested topic=%1 qos=1").arg(downFilter()));
-    connect(subscription,
-            &QMqttSubscription::stateChanged,
-            this,
-            [this](QMqttSubscription::SubscriptionState state) {
-                log(QStringLiteral("Subscription state topic=%1 state=%2")
-                        .arg(downFilter())
-                        .arg(static_cast<int>(state)));
-            });
+    log(QStringLiteral("Subscribe requested topic=%1 qos=1 messageId=%2")
+            .arg(subscribeTopic())
+            .arg(messageId));
 }
 
 void MqttStationClient::publishPresence(bool online, const QString &utcMs)
@@ -432,7 +466,7 @@ void MqttStationClient::publishPresence(bool online, const QString &utcMs)
     object.insert(QStringLiteral("online"), online);
     object.insert(QStringLiteral("utcMs"), utcMs);
 
-    publishJson(topicPresence(), object, 1, true);
+    publishJson(publishTopic(), object, 1, true);
 }
 
 void MqttStationClient::publishHello()
@@ -449,7 +483,7 @@ void MqttStationClient::publishHello()
     object.insert(QStringLiteral("clientVersion"), m_clientVersion);
     object.insert(QStringLiteral("utcMs"), utcMsString());
 
-    publishJson(topicUp(QStringLiteral("hello")), object, 1, false);
+    publishJson(publishTopic(), object, 1, false);
 }
 
 void MqttStationClient::publishJson(const QString &topic,
@@ -457,34 +491,46 @@ void MqttStationClient::publishJson(const QString &topic,
                                     quint8 qos,
                                     bool retain)
 {
-    if (!isConnected()) {
+    const QByteArray payload = compactJsonBytes(object);
+    if (!isConnected() || !m_client) {
         log(QStringLiteral("TX skipped: not connected topic=%1 payload=%2")
                 .arg(topic)
-                .arg(compactJson(object)));
+                .arg(QString::fromUtf8(payload)));
         return;
     }
 
-    const qint32 packetId = m_client.publish(QMqttTopicName(topic), compactJsonBytes(object), qos, retain);
-    if (packetId == -1) {
-        log(QStringLiteral("TX failed topic=%1 qos=%2 retain=%3 payload=%4")
+    const QByteArray topicBytes = topic.toUtf8();
+    int messageId = 0;
+    const int result = mosquitto_publish(m_client,
+                                         &messageId,
+                                         topicBytes.constData(),
+                                         payload.size(),
+                                         payload.constData(),
+                                         qos,
+                                         retain);
+    if (result != MOSQ_ERR_SUCCESS) {
+        log(QStringLiteral("TX failed topic=%1 qos=%2 retain=%3 error=%4 (%5) payload=%6")
                 .arg(topic)
-                .arg(QString::number(qos))
+                .arg(qos)
                 .arg(retain ? QStringLiteral("true") : QStringLiteral("false"))
-                .arg(compactJson(object)));
+                .arg(mosquittoErrorText(result))
+                .arg(result)
+                .arg(QString::fromUtf8(payload)));
         return;
     }
 
-    log(QStringLiteral("TX packetId=%1 topic=%2 qos=%3 retain=%4 payload=%5")
-            .arg(packetId)
+    log(QStringLiteral("TX messageId=%1 topic=%2 qos=%3 retain=%4 payload=%5")
+            .arg(messageId)
             .arg(topic)
-            .arg(QString::number(qos))
+            .arg(qos)
             .arg(retain ? QStringLiteral("true") : QStringLiteral("false"))
-            .arg(compactJson(object)));
+            .arg(QString::fromUtf8(payload)));
 }
 
 void MqttStationClient::handleReady(const QJsonObject &object)
 {
-    if (object.value(QStringLiteral("stationId")).toString() != m_stationId) {
+    const QString messageStationId = object.value(QStringLiteral("stationId")).toString();
+    if (!messageStationId.isEmpty() && messageStationId != m_stationId) {
         log(QStringLiteral("ready ignored: stationId mismatch."));
         return;
     }
@@ -602,4 +648,46 @@ void MqttStationClient::log(const QString &message)
 {
     qInfo().noquote() << QStringLiteral("[MQTT] %1").arg(message);
     emit logMessage(QStringLiteral("MQTT"), message);
+}
+
+void MqttStationClient::onConnect(struct mosquitto *, void *userData, int result)
+{
+    MqttStationClient *self = static_cast<MqttStationClient *>(userData);
+    QMetaObject::invokeMethod(
+        self,
+        [self, result]() { self->handleConnected(result); },
+        Qt::QueuedConnection);
+}
+
+void MqttStationClient::onDisconnect(struct mosquitto *, void *userData, int result)
+{
+    MqttStationClient *self = static_cast<MqttStationClient *>(userData);
+    QMetaObject::invokeMethod(
+        self,
+        [self, result]() { self->handleDisconnected(result); },
+        Qt::QueuedConnection);
+}
+
+void MqttStationClient::onMessage(struct mosquitto *,
+                                  void *userData,
+                                  const struct mosquitto_message *message)
+{
+    MqttStationClient *self = static_cast<MqttStationClient *>(userData);
+    const QString topic = message->topic ? QString::fromUtf8(message->topic) : QString();
+    const QByteArray payload(static_cast<const char *>(message->payload), message->payloadlen);
+    QMetaObject::invokeMethod(
+        self,
+        [self, payload, topic]() { self->handleMessageReceived(payload, topic); },
+        Qt::QueuedConnection);
+}
+
+void MqttStationClient::onPublish(struct mosquitto *, void *userData, int messageId)
+{
+    MqttStationClient *self = static_cast<MqttStationClient *>(userData);
+    QMetaObject::invokeMethod(
+        self,
+        [self, messageId]() {
+            self->log(QStringLiteral("Publish acknowledged messageId=%1").arg(messageId));
+        },
+        Qt::QueuedConnection);
 }

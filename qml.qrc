@@ -3,7 +3,10 @@
         <file>qml/Main.qml</file>
         <file>qml/components/AppButton.qml</file>
         <file>qml/components/CameraConfigDialog.qml</file>
+        <file>qml/components/DiagnosticDialog.qml</file>
+        <file>qml/components/InspectionThumbnail.qml</file>
         <file>qml/components/LabeledInput.qml</file>
+        <file>qml/components/LineIcon.qml</file>
         <file>qml/pages/MonitorDetailPage.qml</file>
     </qresource>
 </RCC>

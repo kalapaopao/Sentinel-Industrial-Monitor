@@ -1,4 +1,4 @@
-QT += core gui qml quick network widgets mqtt
+QT += core gui qml quick network widgets
 
 CONFIG += c++17
 
@@ -18,15 +18,26 @@ unix:!tl3576 {
 
 tl3576 {
     DEFINES += TL3576NANO_TARGET_TL3576
+    DEFINES += TL3576NANO_ENABLE_MOSQUITTO
+    CONFIG += link_pkgconfig
+    packagesExist(libmosquitto) {
+        PKGCONFIG += libmosquitto
+        message("Using TL3576 sysroot libmosquitto MQTT backend.")
+    } else {
+        error("libmosquitto development package was not found. Check PKG_CONFIG_SYSROOT_DIR and PKG_CONFIG_PATH for the TL3576 sysroot.")
+    }
     message("Target platform: TL3576/RK3576. GStreamer backend requires Rockchip MPP decoder.")
+    SOURCES += src/mqtt/MqttStationClient.cpp
+} else {
+    message("MQTT transport disabled for this desktop build. Using QObject/QML stub.")
+    SOURCES += src/mqtt/MqttStationClient_stub.cpp
 }
 
 SOURCES += \
     main.cpp \
     src/camera/CameraController.cpp \
     src/camera/CameraImageProvider.cpp \
-    src/camera/OnvifRtspResolver.cpp \
-    src/mqtt/MqttStationClient.cpp
+    src/camera/OnvifRtspResolver.cpp
 
 HEADERS += \
     src/camera/CameraController.h \

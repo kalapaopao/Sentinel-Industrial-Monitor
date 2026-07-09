@@ -364,6 +364,32 @@ qmake CONFIG+=tl3576
 make
 ```
 
+MQTT 通讯不依赖 QtMqtt。工程通过 `pkg-config` 链接 TL3576 sysroot
+中的 `libmosquitto`：
+
+```bash
+export PKG_CONFIG_SYSROOT_DIR=<TL3576_SYSROOT>
+export PKG_CONFIG_PATH=<TL3576_SYSROOT>/usr/lib/pkgconfig:<TL3576_SYSROOT>/usr/share/pkgconfig
+pkg-config --cflags --libs libmosquitto
+qmake CONFIG+=tl3576
+make -j$(nproc)
+```
+
+默认 MQTT 配置：
+
+- Broker：`192.168.1.9:1883`
+- 发布 Topic：`test/from-rk`
+- 订阅 Topic：`test/from-nx`
+
+交叉编译完成后可用以下命令确认 ARM64 架构和动态库依赖：
+
+```bash
+file TL3576NanoQmlMonitor
+readelf -d TL3576NanoQmlMonitor | grep -E 'mosquitto|Qt5Mqtt'
+```
+
+预期依赖包含 `libmosquitto.so.1`，且不再包含 `libQt5Mqtt.so.5`。
+
 加入 `CONFIG+=tl3576` 后，工程会定义 `TL3576NANO_TARGET_TL3576`，GStreamer 后端会严格要求 `mppvideodec`。如果 sysroot 中找不到 `gstreamer-1.0` 或 `gstreamer-app-1.0` 的开发包，qmake 会直接报错，避免误编译成不可用的空实现。
 
 ### ONVIF 后续接入方式

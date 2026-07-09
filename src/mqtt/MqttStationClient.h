@@ -7,8 +7,8 @@
 #include <QString>
 #include <QTimer>
 
-#include <QtMqtt/QMqttClient>
-#include <QtMqtt/QMqttTopicName>
+struct mosquitto;
+struct mosquitto_message;
 
 class MqttStationClient : public QObject
 {
@@ -23,6 +23,7 @@ class MqttStationClient : public QObject
 
 public:
     explicit MqttStationClient(QObject *parent = nullptr);
+    ~MqttStationClient() override;
 
     bool isConnected() const;
     bool isReady() const;
@@ -51,11 +52,9 @@ signals:
 
 private slots:
     void connectToBroker();
-    void handleConnected();
-    void handleDisconnected();
-    void handleStateChanged(QMqttClient::ClientState state);
-    void handleErrorChanged(QMqttClient::ClientError error);
-    void handleMessageReceived(const QByteArray &message, const QMqttTopicName &topic);
+    void handleConnected(int result);
+    void handleDisconnected(int result);
+    void handleMessageReceived(const QByteArray &message, const QString &topic);
     void publishHeartbeat();
 
 private:
@@ -72,16 +71,12 @@ private:
     QString utcMsString() const;
     QString compactJson(const QJsonObject &object) const;
     QByteArray compactJsonBytes(const QJsonObject &object) const;
-    QString topicRoot() const;
-    QString topicPresence() const;
-    QString topicUp(const QString &name) const;
-    QString topicDown(const QString &name) const;
-    QString downFilter() const;
-    QString mqttStateName(QMqttClient::ClientState state) const;
-    QString mqttErrorName(QMqttClient::ClientError error) const;
+    QString publishTopic() const;
+    QString subscribeTopic() const;
 
-    void applyClientConfig();
-    void subscribeDownTopics();
+    bool initializeClient();
+    void destroyClient();
+    void subscribeInputTopic();
     void publishPresence(bool online, const QString &utcMs);
     void publishHello();
     void publishJson(const QString &topic, const QJsonObject &object, quint8 qos, bool retain);
@@ -92,17 +87,27 @@ private:
     void setReady(bool ready);
     void log(const QString &message);
 
-    QMqttClient m_client;
+    static void onConnect(struct mosquitto *client, void *userData, int result);
+    static void onDisconnect(struct mosquitto *client, void *userData, int result);
+    static void onMessage(struct mosquitto *client,
+                          void *userData,
+                          const struct mosquitto_message *message);
+    static void onPublish(struct mosquitto *client, void *userData, int messageId);
+
+    struct mosquitto *m_client = nullptr;
     QTimer m_reconnectTimer;
     QTimer m_heartbeatTimer;
-    QString m_host = QStringLiteral("192.168.32.130");
+    QString m_host = QStringLiteral("192.168.1.9");
     int m_port = 1883;
     QString m_stationId = QStringLiteral("station-01");
     QString m_deviceId = QStringLiteral("tl3576-01");
     QString m_cameraId = QStringLiteral("cam-01");
     QString m_clientVersion = QStringLiteral("1.0.0");
     bool m_started = false;
+    bool m_connected = false;
     bool m_ready = false;
+    bool m_libraryInitialized = false;
+    bool m_loopRunning = false;
     quint64 m_requestSequence = 0;
     QHash<QString, PendingRequest> m_pendingRequests;
 };

@@ -11,8 +11,8 @@ Window {
     minimumWidth: 1180
     minimumHeight: 760
     visible: true
-    title: "Sentinel Industrial Monitor"
-    color: "#F9F9F9"
+    title: "Sentinel Industrial Inspection Monitor"
+    color: "#F9F9FF"
 
     property int slotIndex: 0
     property string cameraTitle: "Channel 01"
@@ -29,11 +29,12 @@ Window {
 
     ListModel {
         id: checkpointModel
-        ListElement { slotNo: "01"; name: "放置工件"; result: "PASS"; cost: "0.8s"; snapshotReady: false; snapshotRevision: 0 }
-        ListElement { slotNo: "02"; name: "锁紧螺丝 x4"; result: "PASS"; cost: "15.6s"; snapshotReady: false; snapshotRevision: 0 }
-        ListElement { slotNo: "03"; name: "外观完整性检查"; result: "RUNNING"; cost: "3.1s"; snapshotReady: false; snapshotRevision: 0 }
-        ListElement { slotNo: "04"; name: "标定贴附"; result: "WAIT"; cost: "-"; snapshotReady: false; snapshotRevision: 0 }
-        ListElement { slotNo: "05"; name: "结果上传"; result: "WAIT"; cost: "-"; snapshotReady: false; snapshotRevision: 0 }
+        ListElement { slotNo: "01"; name: "外观完整性检测"; result: "PASS"; cost: "0.8s"; snapshotReady: false; snapshotRevision: 0 }
+        ListElement { slotNo: "02"; name: "清理区域/清洁度检测"; result: "PASS"; cost: "0.9s"; snapshotReady: false; snapshotRevision: 0 }
+        ListElement { slotNo: "03"; name: "清理区域/清洁度检测"; result: "NG"; cost: "1.2s"; snapshotReady: false; snapshotRevision: 0 }
+        ListElement { slotNo: "04"; name: "抓取物料及定位"; result: "RUNNING"; cost: "3.1s"; snapshotReady: false; snapshotRevision: 0 }
+        ListElement { slotNo: "05"; name: "包装防护性检测"; result: "WAIT"; cost: "-"; snapshotReady: false; snapshotRevision: 0 }
+        ListElement { slotNo: "06"; name: "成品最终落位检测"; result: "WAIT"; cost: "-"; snapshotReady: false; snapshotRevision: 0 }
     }
 
     function nowText() {
